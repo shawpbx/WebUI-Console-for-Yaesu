@@ -69,6 +69,8 @@ export class RadioManager extends EventEmitter {
   private atuReadbackTimer: ReturnType<typeof setTimeout> | null = null;
   private atuTuneStepTimer: ReturnType<typeof setTimeout> | null = null;
   private powerWakeTimer: ReturnType<typeof setTimeout> | null = null;
+  private powerWakeVerifyTimer: ReturnType<typeof setTimeout> | null = null;
+  private powerWakePending = false;
   private txStartedAtMs: number | null = null;
   private lastActivityMs = Date.now();
   private lastAutoOffBroadcastSec: number | null = null;
@@ -502,6 +504,11 @@ export class RadioManager extends EventEmitter {
       clearTimeout(this.powerWakeTimer);
       this.powerWakeTimer = null;
     }
+    if (this.powerWakeVerifyTimer) {
+      clearTimeout(this.powerWakeVerifyTimer);
+      this.powerWakeVerifyTimer = null;
+    }
+    this.powerWakePending = false;
     this.cancelMemoryScan();
     this.txStartedAtMs = null;
     this.lastAutoOffBroadcastSec = null;
@@ -581,8 +588,16 @@ export class RadioManager extends EventEmitter {
     }, 28);
 
     this.pollTimer = setInterval(() => {
-      if (!this.state.connected || !this.state.powerOn) return;
+      if (!this.state.connected) return;
       this.pollTick++;
+      if (!this.state.powerOn) {
+        // Gently probe every ~3s on real serial so manually turning the radio back on
+        // via its front-panel power button is automatically detected and resynced.
+        if (!this.virtualRig && !this.powerWakePending && this.pollTick % 20 === 0) {
+          this.writeRawImmediate('ID;', true);
+        }
+        return;
+      }
       if (this.state.txActive) {
         this.enqueueCommand('RM5;', true); // PO
         this.enqueueCommand('RM6;', true); // SWR
@@ -683,11 +698,20 @@ export class RadioManager extends EventEmitter {
     }, 150);
   }
 
-  private powerOffRadio(reason: string, fromAutoTimer = false): void {
+  private clearPowerWakeTimers(): void {
     if (this.powerWakeTimer) {
       clearTimeout(this.powerWakeTimer);
       this.powerWakeTimer = null;
     }
+    if (this.powerWakeVerifyTimer) {
+      clearTimeout(this.powerWakeVerifyTimer);
+      this.powerWakeVerifyTimer = null;
+    }
+    this.powerWakePending = false;
+  }
+
+  private powerOffRadio(reason: string, fromAutoTimer = false): void {
+    this.clearPowerWakeTimers();
     if (this.atuReadbackTimer) {
       clearTimeout(this.atuReadbackTimer);
       this.atuReadbackTimer = null;
@@ -722,39 +746,98 @@ export class RadioManager extends EventEmitter {
   }
 
   private powerOnRadio(): void {
-    if (this.powerWakeTimer) {
-      clearTimeout(this.powerWakeTimer);
-      this.powerWakeTimer = null;
-    }
+    this.clearPowerWakeTimers();
     const profile = this.getActiveProfile();
     this.lastActivityMs = Date.now();
     this.lastAutoOffBroadcastSec = null;
     this.state.autoPowerOffTriggered = false;
 
-    if (!this.state.connected && this.activeProfileId) {
-      this.pushCatLog('SYS', 'Reopening CAT port and powering on radio...');
-      void this.selectProfile(this.activeProfileId);
-      return;
-    }
-
-    this.pushCatLog('SYS', 'Sending Yaesu CAT power-on wake sequence (PS1;)...');
-    // Yaesu CAT standby wake requires an initial wake frame followed ~1.2s later by PS1;
-    this.writeRawImmediate(buildSetPowerSwitch(true));
     if (this.virtualRig) {
-      this.state.powerOn = true;
-      this.enqueueInitialSync(profile);
-      this.emitState();
-      return;
-    }
-
-    this.powerWakeTimer = setTimeout(() => {
-      this.powerWakeTimer = null;
-      if (!this.state.connected) return;
+      this.pushCatLog('SYS', 'Powering on virtual transceiver (PS1;)...');
       this.writeRawImmediate(buildSetPowerSwitch(true));
       this.state.powerOn = true;
+      this.state.lastError = null;
       this.enqueueInitialSync(profile);
       this.emitState();
-    }, 1200);
+      return;
+    }
+
+    // Official Yaesu FTX-1 CAT Manual (2507-B p.22): PS only supports PS0; (Power OFF).
+    // The FTX-1 hardware cannot be powered back on remotely over USB CAT.
+    if (profile.model === 'FTX-1') {
+      if (!this.state.connected && this.activeProfileId) {
+        this.pushCatLog('SYS', 'Reopening FTX-1 CAT port to check if radio has been manually powered on...');
+        void this.selectProfile(this.activeProfileId);
+        return;
+      }
+      this.pushCatLog(
+        'SYS',
+        'FTX-1 firmware does not support remote CAT power-on (PS1;). Press the physical front-panel power button to turn it back on.'
+      );
+      this.state.lastError =
+        'FTX-1 cannot power on via USB CAT (PS0; only). Press the front-panel power button — the console will auto-detect it.';
+      this.writeRawImmediate('ID;', true);
+      this.emitState();
+      return;
+    }
+
+    // FT-710 CAT power-on sequence: dummy wake frame (ID;), wait 1.3s (1-2s window), then PS1;,
+    // then verify the radio actually responds before marking powerOn = true.
+    if (!this.state.connected && this.activeProfileId) {
+      this.pushCatLog('SYS', 'Reopening CAT port before FT-710 power-on wake sequence...');
+      void this.selectProfile(this.activeProfileId).then(() => {
+        if (this.state.connected && !this.state.powerOn) {
+          this.runFt710WakeSequence();
+        }
+      });
+      return;
+    }
+
+    this.runFt710WakeSequence();
+  }
+
+  private runFt710WakeSequence(): void {
+    this.clearPowerWakeTimers();
+    this.powerWakePending = true;
+    this.state.lastError = null;
+    this.pushCatLog('SYS', 'Sending FT-710 CAT wake sequence: dummy ID; -> wait 1.3s -> PS1;');
+    this.emitState();
+
+    // Step 1: Send dummy frame to wake standby UART
+    this.writeRawImmediate('ID;');
+
+    // Step 2: Send PS1; inside Yaesu's required 1.0-2.0s window
+    this.powerWakeTimer = setTimeout(() => {
+      this.powerWakeTimer = null;
+      if (!this.state.connected || this.state.powerOn) {
+        this.powerWakePending = false;
+        return;
+      }
+      this.writeRawImmediate(buildSetPowerSwitch(true));
+
+      // Step 3: Wait ~1.8s for FT-710 boot, then probe PS; and ID;
+      this.powerWakeTimer = setTimeout(() => {
+        this.powerWakeTimer = null;
+        if (!this.state.connected || this.state.powerOn) {
+          this.powerWakePending = false;
+          return;
+        }
+        this.writeRawImmediate('PS;');
+        this.writeRawImmediate('ID;');
+
+        // Step 4: Verify response within 3s; do not falsely report powerOn = true
+        this.powerWakeVerifyTimer = setTimeout(() => {
+          this.powerWakeVerifyTimer = null;
+          this.powerWakePending = false;
+          if (!this.state.powerOn) {
+            this.state.lastError =
+              'No response to CAT power-on (PS1;). Check DC power supply or press the radio front-panel power button.';
+            this.pushCatLog('SYS', this.state.lastError);
+            this.emitState();
+          }
+        }, 3000);
+      }, 1800);
+    }, 1300);
   }
 
   private persistActiveProfilePatch(patch: Partial<RadioProfile>): void {
@@ -824,10 +907,10 @@ export class RadioManager extends EventEmitter {
     this.commandQueue.push(frame);
   }
 
-  private writeRawImmediate(frame: string): void {
+  private writeRawImmediate(frame: string, quiet = false): void {
     if (!RAW_CAT_REGEX.test(frame)) return;
     const isMeterPoll = frame === 'SM0;' || frame.startsWith('RM');
-    if (!isMeterPoll) {
+    if (!isMeterPoll && !quiet) {
       this.pushCatLog('TX', frame);
     }
 
@@ -949,9 +1032,23 @@ export class RadioManager extends EventEmitter {
     const prevPowerOn = this.state.powerOn;
     const prevBand = getRepeaterBandFromHz(this.state.vfoAHz)?.id ?? null;
     const patch = parseCatResponse(frame, this.state);
+
+    // If the transceiver was marked OFF and any valid live response (other than PS0;) arrives,
+    // the radio has been powered back on (either via FT-710 PS1; or manually on the front panel).
+    if (!prevPowerOn && frame !== 'PS0;' && patch) {
+      this.clearPowerWakeTimers();
+      this.state.powerOn = true;
+      this.state.lastError = null;
+      this.state.autoPowerOffTriggered = false;
+      this.lastActivityMs = Date.now();
+      this.pushCatLog('SYS', 'Transceiver power detected — synchronizing CAT state...');
+      this.enqueueInitialSync(this.getActiveProfile());
+    }
+
     if (patch) {
       Object.assign(this.state, patch);
       if (patch.powerOn === false) {
+        this.clearPowerWakeTimers();
         this.txStartedAtMs = null;
         this.state.txElapsedSec = 0;
         this.state.autoPowerOffRemainingSec = null;
