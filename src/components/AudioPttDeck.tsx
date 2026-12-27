@@ -299,7 +299,14 @@ export const AudioPttDeck: React.FC<AudioPttDeckProps> = ({
             <label htmlFor="rx-af-gain" className="text-slate-300 font-medium">
               RX AF Gain (Bridge)
             </label>
-            <span className="font-mono tabular-nums text-sky-300">{state.rxAudioGain}%</span>
+            <div className="flex items-center gap-2 font-mono tabular-nums">
+              {audioEnabled && state.squelchMuted && (
+                <span className="text-[11px] font-semibold text-amber-300">
+                  ● MUTED (BY00)
+                </span>
+              )}
+              <span className="text-sky-300">{state.rxAudioGain}%</span>
+            </div>
           </div>
           <input
             id="rx-af-gain"
@@ -396,7 +403,53 @@ export const AudioPttDeck: React.FC<AudioPttDeckProps> = ({
               {state.squelch}
             </span>
           </div>
-          <div className="flex items-center gap-3">
+          <div className="space-y-1.5 pt-1">
+            <div className="flex items-center justify-between text-xs">
+              <span className="text-slate-400">Squelch Gate</span>
+              <span
+                className={`font-mono text-[11px] font-semibold ${
+                  state.squelchGateMode === 'open'
+                    ? 'text-sky-300'
+                    : state.squelchMuted
+                      ? 'text-amber-300'
+                      : 'text-emerald-400'
+                }`}
+              >
+                {state.squelchGateMode === 'open'
+                  ? '● BYPASS (OPEN)'
+                  : state.squelchMuted
+                    ? '● MUTED (BY00)'
+                    : '● OPEN (BY10)'}
+              </span>
+            </div>
+            <div className="grid grid-cols-2 gap-1.5">
+              <button
+                type="button"
+                onClick={() => onAction('setSquelchGate', { mode: 'auto' })}
+                title="Automatically mute RX USB audio when radio BY; reports squelch/TSQ closed (BY00;)"
+                className={`py-1.5 px-2 text-[11px] font-mono font-semibold rounded border transition-colors whitespace-nowrap cursor-pointer ${
+                  state.squelchGateMode === 'auto'
+                    ? 'bg-emerald-500/20 border-emerald-400 text-emerald-300'
+                    : 'bg-[#161C27] hover:bg-[#1E2736] border-[#242E40] text-slate-300'
+                }`}
+              >
+                Auto (BY;)
+              </button>
+              <button
+                type="button"
+                onClick={() => onAction('setSquelchGate', { mode: 'open' })}
+                title="Bypass audio gate for digital modes or weak-signal listening"
+                className={`py-1.5 px-2 text-[11px] font-mono font-semibold rounded border transition-colors whitespace-nowrap cursor-pointer ${
+                  state.squelchGateMode === 'open'
+                    ? 'bg-sky-500/20 border-sky-400 text-sky-300'
+                    : 'bg-[#161C27] hover:bg-[#1E2736] border-[#242E40] text-slate-300'
+                }`}
+              >
+                Always Open
+              </button>
+            </div>
+          </div>
+          <div className="flex items-center gap-3 pt-1">
             <span className="text-xs text-slate-400 w-16">Rig Mic</span>
             <input
               type="range"

@@ -55,6 +55,7 @@ export class VirtualYaesuRig extends EventEmitter {
   private micGain = 45;
   private tuneTimer: ReturnType<typeof setTimeout> | null = null;
   private sMeterPhase = 0;
+  private lastSMeterRaw = 62;
 
   constructor(profile: RadioProfile) {
     super();
@@ -744,9 +745,18 @@ export class VirtualYaesuRig extends EventEmitter {
           if (this.aiEnabled) respond(`MG${padNumber(this.micGain, 3)};`);
         }
         break;
+      case 'BY': {
+        // Squelch open (BY10;) when squelch === 0 or simulated signal exceeds squelch threshold
+        const hasSignal =
+          this.squelch === 0 ||
+          (!this.txActive && (this.lastSMeterRaw / 255) * 100 >= this.squelch);
+        respond(`BY${hasSignal ? '1' : '0'}0;`);
+        break;
+      }
       case 'SM': {
         this.sMeterPhase += 0.35;
         if (this.txActive) {
+          this.lastSMeterRaw = 0;
           respond('SM0000;');
           break;
         }
@@ -756,6 +766,7 @@ export class VirtualYaesuRig extends EventEmitter {
         const qsb = Math.sin(this.sMeterPhase) * 14 + Math.cos(this.sMeterPhase * 2.3) * 8;
         const signalBump = Math.abs((this.vfoA % 100_000) - 50_000) < 3_000 ? 48 : 0;
         const raw = Math.max(8, Math.min(248, Math.round(62 + preampBoost - dnrQuiet + qsb + signalBump)));
+        this.lastSMeterRaw = raw;
         respond(`SM0${padNumber(raw, 3)};`);
         break;
       }

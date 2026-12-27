@@ -742,6 +742,13 @@ export function parseCatResponse(
       }
       return null;
     }
+    case 'BY': {
+      // Yaesu BY P1 P2; -> P1=0: Main squelch/TSQ closed (BY00;), P1=1: open/busy (BY10;)
+      if (args.length >= 2 && (args[0] === '0' || args[0] === '1')) {
+        return { rxBusy: args[0] === '1' };
+      }
+      return null;
+    }
     case 'MG': {
       const v = parseInt(args, 10);
       if (!Number.isNaN(v)) return { micGain: v };

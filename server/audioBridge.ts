@@ -27,6 +27,8 @@ export class AudioBridge extends EventEmitter {
   private txGain = 0.75;
   private active = false;
   private txEnabled = false;
+  private squelchMuted = false;
+  private lastGateGain = 1.0;
   private backend: 'alsa-pcm' | 'virtual-synth' | 'idle' = 'idle';
   private synthPhase = 0;
   private synthFreqHz = 14_250_000;
@@ -57,6 +59,10 @@ export class AudioBridge extends EventEmitter {
 
   public setTxEnabled(enabled: boolean): void {
     this.txEnabled = enabled;
+  }
+
+  public setSquelchMuted(muted: boolean): void {
+    this.squelchMuted = muted;
   }
 
   public updateSynthHints(vfoAHz: number, dnrLevel: number): void {
@@ -119,7 +125,7 @@ export class AudioBridge extends EventEmitter {
         while (this.captureBuffer.length >= this.frameBytes) {
           const rawFrame = this.captureBuffer.subarray(0, this.frameBytes);
           this.captureBuffer = this.captureBuffer.subarray(this.frameBytes);
-          const scaled = this.applyPcmGain(rawFrame, this.txEnabled ? 0.05 : this.rxGain);
+          const scaled = this.applyRxFrameGainAndGate(rawFrame);
           const packet = Buffer.allocUnsafe(1 + scaled.length);
           packet[0] = AUDIO_FRAME_RX;
           scaled.copy(packet, 1);
@@ -192,13 +198,23 @@ export class AudioBridge extends EventEmitter {
 
     this.virtualTimer = setInterval(() => {
       if (!this.active) return;
-      const pcm = Buffer.allocUnsafe(this.frameBytes);
+      const targetGate = this.squelchMuted && !this.txEnabled ? 0.0 : 1.0;
+      const packet = Buffer.alloc(1 + this.frameBytes);
+      packet[0] = AUDIO_FRAME_RX;
+
+      if (targetGate === 0.0 && this.lastGateGain === 0.0) {
+        this.emit('rx-frame', packet);
+        return;
+      }
+
       const dnrAtten = Math.max(0.25, 1 - this.synthDnr * 0.065);
       const hasBeacon = Math.abs((this.synthFreqHz % 100_000) - 50_000) < 2_500;
       const beaconTone = 620 + ((this.synthFreqHz % 1000) - 500) * 0.4;
-      const gain = this.txEnabled ? 0.0 : this.rxGain;
+      const baseGain = this.txEnabled ? 0.0 : this.rxGain;
       const nowSec = Date.now() / 1000;
       const cwKey = Math.sin(nowSec * 9) > 0.25 ? 1 : 0;
+      const rampSamples = Math.min(64, this.frameSamples);
+      const startGate = this.lastGateGain;
 
       for (let i = 0; i < this.frameSamples; i++) {
         // Soft low-pass HF atmospheric noise
@@ -211,13 +227,17 @@ export class AudioBridge extends EventEmitter {
           sample += Math.sin(this.synthPhase) * 0.14 * cwKey;
         }
 
-        const intVal = Math.max(-32767, Math.min(32767, Math.round(sample * gain * 32767)));
-        pcm.writeInt16LE(intVal, i * 2);
+        const gate =
+          startGate === targetGate
+            ? targetGate
+            : i < rampSamples
+              ? startGate + ((targetGate - startGate) * i) / rampSamples
+              : targetGate;
+        const intVal = Math.max(-32767, Math.min(32767, Math.round(sample * baseGain * gate * 32767)));
+        packet.writeInt16LE(intVal, 1 + i * 2);
       }
 
-      const packet = Buffer.allocUnsafe(1 + pcm.length);
-      packet[0] = AUDIO_FRAME_RX;
-      pcm.copy(packet, 1);
+      this.lastGateGain = targetGate;
       this.emit('rx-frame', packet);
     }, 20);
   }
@@ -231,6 +251,38 @@ export class AudioBridge extends EventEmitter {
     } catch {
       // Ignore transient broken pipe during radio switch
     }
+  }
+
+  private applyRxFrameGainAndGate(input: Buffer): Buffer {
+    const baseGain = this.txEnabled ? 0.05 : this.rxGain;
+    const targetGate = this.squelchMuted && !this.txEnabled ? 0.0 : 1.0;
+
+    // Fast path: steady-state muted -> emit zero-filled silent PCM frame
+    if (targetGate === 0.0 && this.lastGateGain === 0.0) {
+      return Buffer.alloc(input.length);
+    }
+
+    // Fast path: steady-state open -> apply normal RX gain
+    if (targetGate === 1.0 && this.lastGateGain === 1.0) {
+      return this.applyPcmGain(input, baseGain);
+    }
+
+    // Smooth ~4ms (64-sample) linear ramp on mute/unmute transitions to avoid headphone clicks
+    const out = Buffer.allocUnsafe(input.length);
+    const totalSamples = input.length >> 1;
+    const rampSamples = Math.min(64, totalSamples);
+    const startGate = this.lastGateGain;
+    for (let s = 0; s < totalSamples; s++) {
+      const gate =
+        s < rampSamples
+          ? startGate + ((targetGate - startGate) * s) / rampSamples
+          : targetGate;
+      const sample = input.readInt16LE(s * 2);
+      const scaled = Math.max(-32767, Math.min(32767, Math.round(sample * baseGain * gate)));
+      out.writeInt16LE(scaled, s * 2);
+    }
+    this.lastGateGain = targetGate;
+    return out;
   }
 
   private applyPcmGain(input: Buffer, gain: number): Buffer {

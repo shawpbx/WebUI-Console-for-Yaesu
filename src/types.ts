@@ -4,6 +4,7 @@ export type KeyingPin = 'OFF' | 'RTS' | 'DTR';
 export type BaudRate = 38400 | 115200;
 export type RepeaterShift = 'simplex' | 'plus' | 'minus';
 export type ToneMode = 'off' | 'enc' | 'tsq' | 'dcs';
+export type SquelchGateMode = 'auto' | 'open';
 
 export interface MemoryChannel {
   channel: number;
@@ -51,6 +52,7 @@ export interface RadioProfile {
   autoInformation: boolean;
   autoPowerOffMinutes?: number;
   txTimeoutSec?: number;
+  squelchGateMode?: SquelchGateMode;
 }
 
 export interface DetectedSerialPort {
@@ -133,6 +135,9 @@ export interface RadioState {
   afGain: number;
   rfGain: number;
   squelch: number;
+  rxBusy: boolean;
+  squelchGateMode: SquelchGateMode;
+  squelchMuted: boolean;
   micGain: number;
   rxAudioGain: number;
   txAudioGain: number;

@@ -40,6 +40,7 @@ import type {
   RadioProfile,
   RadioState,
   RepeaterShift,
+  SquelchGateMode,
   ToneMode,
 } from './types.ts';
 import { VirtualYaesuRig } from './virtualRig.ts';
@@ -166,6 +167,9 @@ export class RadioManager extends EventEmitter {
       afGain: 148,
       rfGain: 255,
       squelch: 0,
+      rxBusy: true,
+      squelchGateMode: profile.squelchGateMode === 'open' ? 'open' : 'auto',
+      squelchMuted: false,
       micGain: 45,
       rxAudioGain: 85,
       txAudioGain: 75,
@@ -344,6 +348,7 @@ export class RadioManager extends EventEmitter {
     this.memoryChannels.clear();
     this.cancelMemoryScan();
     this.state = this.createInitialState(profile);
+    this.syncAudioSquelchGate();
     this.emitMemories();
     this.pushCatLog('SYS', `Activating ${profile.name} (${profile.model} · ${profile.transport.toUpperCase()})`);
 
@@ -572,6 +577,7 @@ export class RadioManager extends EventEmitter {
       'AG0;',
       'RG0;',
       'SQ0;',
+      'BY;',
       'MG;',
       'TX;',
       'MX;',
@@ -607,6 +613,7 @@ export class RadioManager extends EventEmitter {
         this.enqueueCommand('RM4;', true); // ALC
       } else {
         this.enqueueCommand('SM0;', true); // S-Meter
+        this.enqueueCommand('BY;', true); // Squelch / TSQ busy state for RX audio gate
       }
 
       // While ATU is actively tuning, poll AC; (and RI0; on FTX-1) so UI clears tuning as soon as done
@@ -912,7 +919,7 @@ export class RadioManager extends EventEmitter {
 
   private writeRawImmediate(frame: string, quiet = false): void {
     if (!RAW_CAT_REGEX.test(frame)) return;
-    const isMeterPoll = frame === 'SM0;' || frame.startsWith('RM');
+    const isMeterPoll = frame === 'SM0;' || frame === 'BY;' || frame.startsWith('RM');
     if (!isMeterPoll && !quiet) {
       this.pushCatLog('TX', frame);
     }
@@ -948,7 +955,7 @@ export class RadioManager extends EventEmitter {
   }
 
   private handleCatFrame(frame: string): void {
-    const isMeter = frame.startsWith('SM') || frame.startsWith('RM');
+    const isMeter = frame.startsWith('SM') || frame.startsWith('RM') || frame.startsWith('BY');
     if (!isMeter) {
       this.pushCatLog('RX', frame);
     }
@@ -1033,6 +1040,7 @@ export class RadioManager extends EventEmitter {
     const wasTuning = this.state.atuState === 'tuning';
     const prevHeadType = this.state.ftx1HeadType;
     const prevPowerOn = this.state.powerOn;
+    const prevRxBusy = this.state.rxBusy;
     const prevBand = getRepeaterBandFromHz(this.state.vfoAHz)?.id ?? null;
     const patch = parseCatResponse(frame, this.state);
 
@@ -1050,6 +1058,12 @@ export class RadioManager extends EventEmitter {
 
     if (patch) {
       Object.assign(this.state, patch);
+      if (patch.rxBusy !== undefined) {
+        this.syncAudioSquelchGate();
+        if (patch.rxBusy !== prevRxBusy) {
+          this.pushCatLog('RX', frame);
+        }
+      }
       if (patch.powerOn === false) {
         this.clearPowerWakeTimers();
         this.txStartedAtMs = null;
@@ -1085,6 +1099,12 @@ export class RadioManager extends EventEmitter {
     }
   }
 
+  private syncAudioSquelchGate(): void {
+    const muted = this.state.squelchGateMode === 'auto' && !this.state.rxBusy;
+    this.state.squelchMuted = muted;
+    this.audioBridge.setSquelchMuted(muted);
+  }
+
   private scheduleAtuReadback(delayMs = 220): void {
     if (this.atuReadbackTimer) {
       clearTimeout(this.atuReadbackTimer);
@@ -1109,7 +1129,9 @@ export class RadioManager extends EventEmitter {
       this.audioBridge.setRxGain(this.state.rxAudioGain);
       this.audioBridge.setTxGain(this.state.txAudioGain);
       this.audioBridge.setTxEnabled(this.state.txActive);
+      this.syncAudioSquelchGate();
       this.audioBridge.updateSynthHints(this.state.vfoAHz, this.state.dnrLevel);
+      this.enqueueCommand('BY;', true);
     } else {
       this.audioBridge.stop();
     }
@@ -1538,6 +1560,24 @@ export class RadioManager extends EventEmitter {
         this.enqueueCommand(buildSetSquelch(v, 0));
         this.state.squelch = v;
         if (!this.state.aiEnabled) this.enqueueCommand('SQ0;');
+        this.enqueueCommand('BY;', true);
+        this.emitState();
+        break;
+      }
+      case 'setSquelchGate': {
+        const mode: SquelchGateMode = payload.mode === 'open' ? 'open' : 'auto';
+        this.state.squelchGateMode = mode;
+        this.syncAudioSquelchGate();
+        this.persistActiveProfilePatch({ squelchGateMode: mode });
+        this.pushCatLog(
+          'SYS',
+          mode === 'auto'
+            ? 'RX Audio Squelch Gate set to Auto (BY;)'
+            : 'RX Audio Squelch Gate set to Always Open (bypass)'
+        );
+        if (mode === 'auto') {
+          this.enqueueCommand('BY;', true);
+        }
         this.emitState();
         break;
       }

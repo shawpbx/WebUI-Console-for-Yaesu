@@ -27,6 +27,7 @@ export const DEFAULT_PROFILES: RadioProfile[] = [
     autoInformation: true,
     autoPowerOffMinutes: 0,
     txTimeoutSec: 180,
+    squelchGateMode: 'auto',
   },
   {
     id: 'ft710-shack',
@@ -45,6 +46,7 @@ export const DEFAULT_PROFILES: RadioProfile[] = [
     autoInformation: true,
     autoPowerOffMinutes: 0,
     txTimeoutSec: 180,
+    squelchGateMode: 'auto',
   },
 ];
 
@@ -108,6 +110,9 @@ export function validateProfilePatch(
     const s = Math.round(patch.txTimeoutSec);
     next.txTimeoutSec = s <= 0 ? 0 : Math.max(10, Math.min(600, s));
   }
+  if (patch.squelchGateMode === 'auto' || patch.squelchGateMode === 'open') {
+    next.squelchGateMode = patch.squelchGateMode;
+  }
 
   return next;
 }
@@ -121,6 +126,7 @@ export async function loadProfiles(): Promise<RadioProfile[]> {
         ...p,
         autoPowerOffMinutes: typeof p.autoPowerOffMinutes === 'number' ? p.autoPowerOffMinutes : 0,
         txTimeoutSec: typeof p.txTimeoutSec === 'number' ? p.txTimeoutSec : 180,
+        squelchGateMode: p.squelchGateMode === 'open' ? 'open' : 'auto',
       }));
     }
   } catch {

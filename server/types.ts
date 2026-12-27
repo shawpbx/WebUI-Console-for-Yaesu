@@ -10,6 +10,8 @@ export type RepeaterShift = 'simplex' | 'plus' | 'minus';
 
 export type ToneMode = 'off' | 'enc' | 'tsq' | 'dcs';
 
+export type SquelchGateMode = 'auto' | 'open';
+
 export interface MemoryChannel {
   channel: number; // 1 - 99
   frequencyHz: number;
@@ -56,6 +58,7 @@ export interface RadioProfile {
   autoInformation: boolean;
   autoPowerOffMinutes?: number; // 0 = disabled, 1-480 min inactivity power-off
   txTimeoutSec?: number; // 0 = disabled, 10-600 sec transmit TOT (default 180)
+  squelchGateMode?: SquelchGateMode; // 'auto' = BY; audio gate, 'open' = always open
 }
 
 export interface DetectedSerialPort {
@@ -138,6 +141,9 @@ export interface RadioState {
   afGain: number; // 0-255 (radio AG0)
   rfGain: number; // 0-255 (radio RG0)
   squelch: number; // 0-100 (radio SQ0)
+  rxBusy: boolean; // BY; P1: true = squelch/TSQ open (BY10;), false = closed (BY00;)
+  squelchGateMode: SquelchGateMode; // 'auto' = mute RX audio when BY; is 0, 'open' = bypass
+  squelchMuted: boolean; // Active RX audio gate mute state
   micGain: number; // 0-100 (radio MG)
   rxAudioGain: number; // 0-150% bridge gain
   txAudioGain: number; // 0-150% bridge gain
