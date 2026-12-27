@@ -297,16 +297,16 @@ export const RadioSettingsModal: React.FC<RadioSettingsModalProps> = ({
             </div>
             <ul className="list-disc pl-5 space-y-1 text-slate-300 leading-relaxed">
               <li>
-                Make sure the transceiver is <strong>powered ON</strong> (the CP2105 USB bridge stays visible while powered off, which can cause Linux to return an Input/output error).
+                If <code className="text-sky-300">dmesg</code> shows <code className="text-sky-300">failed set request 0x0 status: -110</code> (<code className="text-sky-300">Unable to enable UART</code>), the CP2105 USB chip has timed out. <strong>Unplug and replug the USB cable</strong> (turning the radio off does not power-cycle the CP2105 because the Pi supplies 5V over USB).
               </li>
               <li>
-                Plug the radio directly into a Raspberry Pi USB port or a <strong>powered</strong> USB hub, then unplug and replug the USB cable if the CP2105 stalled.
+                On Raspberry Pi 4, connect the transceiver directly to a <strong>black USB 2.0 port</strong> rather than the blue USB 3.0 ports, and add a clip-on ferrite choke on the USB cable if dropouts happen during TX.
               </li>
               <li>
-                Check kernel logs with <code className="text-sky-300">dmesg | grep -i cp210</code> and confirm <code className="text-sky-300">ModemManager</code> is not probing the port (<code className="text-sky-300">sudo systemctl stop ModemManager</code>).
+                Make sure the transceiver is <strong>powered ON</strong> and re-run <code className="text-sky-300">sudo bash install.sh</code> once so the udev rules disable USB autosuspend on the CP2105 and Yaesu internal hub.
               </li>
               <li>
-                Ensure your profile uses <strong>1 Stop Bit</strong> on CP2105 ports and click <strong>Reconnect CAT</strong> after powering the radio on.
+                Ensure your profile uses <strong>1 Stop Bit</strong> on CP2105 ports and click <strong>Reconnect CAT</strong> after reconnecting the cable.
               </li>
             </ul>
           </div>

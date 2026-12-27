@@ -53,10 +53,12 @@ usermod -aG dialout,audio "${RUN_USER}"
 
 echo "==> [4/7] Installing udev rule for Silicon Labs CP210x Dual UART bridges..."
 cat <<'EOF' >/etc/udev/rules.d/99-yaesu-cp210x.rules
-# Silicon Labs CP2105 / CP210x Dual UART Bridge used in Yaesu FT-710 & FTX-1
+# Silicon Labs CP2105 / CP210x Dual UART Bridge & internal USB Hub/Audio used in Yaesu FT-710 & FTX-1
 SUBSYSTEM=="tty", ATTRS{idVendor}=="10c4", ATTRS{idProduct}=="ea70", MODE="0660", GROUP="dialout", ENV{ID_MM_DEVICE_IGNORE}="1"
 SUBSYSTEM=="tty", ATTRS{idVendor}=="10c4", ATTRS{idProduct}=="ea60", MODE="0660", GROUP="dialout", ENV{ID_MM_DEVICE_IGNORE}="1"
 ACTION=="add", SUBSYSTEM=="usb", ATTR{idVendor}=="10c4", ATTR{idProduct}=="ea70", ATTR{power/control}="on"
+ACTION=="add", SUBSYSTEM=="usb", ATTR{idVendor}=="05e3", ATTR{idProduct}=="0610", ATTR{power/control}="on"
+ACTION=="add", SUBSYSTEM=="usb", ATTR{idVendor}=="0d8c", ATTR{idProduct}=="0016", ATTR{power/control}="on"
 EOF
 udevadm control --reload-rules
 udevadm trigger
@@ -69,7 +71,7 @@ if [[ -d "${RUN_HOME}/.npm" ]]; then
   chown -R "${RUN_USER}:${RUN_GROUP}" "${RUN_HOME}/.npm"
 fi
 cd "${APP_DIR}"
-sudo -H -u "${RUN_USER}" npm install
+sudo -H -u "${RUN_USER}" npm install --include=dev
 sudo -H -u "${RUN_USER}" npm run build
 
 echo "==> [6/7] Preparing .env configuration..."

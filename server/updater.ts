@@ -1,4 +1,5 @@
 import { execFile } from 'node:child_process';
+import fs from 'node:fs/promises';
 import path from 'node:path';
 import { promisify } from 'node:util';
 
@@ -24,17 +25,24 @@ let lastOutputLog = '';
 async function runCmd(
   bin: 'git' | 'npm',
   args: string[],
-  timeoutMs = 120_000
+  timeoutMs = 120_000,
+  extraEnv?: Record<string, string | undefined>
 ): Promise<{ stdout: string; stderr: string }> {
+  const env: NodeJS.ProcessEnv = {
+    ...process.env,
+    npm_config_cache: NPM_CACHE_DIR,
+    GIT_TERMINAL_PROMPT: '0',
+    ...extraEnv,
+  };
+  if (extraEnv && 'NODE_ENV' in extraEnv && extraEnv.NODE_ENV === undefined) {
+    delete env.NODE_ENV;
+  }
+
   const { stdout, stderr } = await execFileAsync(bin, args, {
     cwd: APP_DIR,
     timeout: timeoutMs,
     maxBuffer: 4 * 1024 * 1024,
-    env: {
-      ...process.env,
-      npm_config_cache: NPM_CACHE_DIR,
-      GIT_TERMINAL_PROMPT: '0',
-    },
+    env,
   });
   return { stdout: stdout.trim(), stderr: stderr.trim() };
 }
@@ -126,13 +134,23 @@ export async function runSelfUpdate(
     const pullRes = await runCmd('git', ['pull', '--ff-only'], 45_000);
     if (pullRes.stdout) log(pullRes.stdout);
 
-    log('==> Installing dependencies (npm install)...');
-    const npmRes = await runCmd('npm', ['install', '--no-audit', '--no-fund'], 180_000);
+    log('==> Installing dependencies (npm install --include=dev)...');
+    const npmRes = await runCmd(
+      'npm',
+      ['install', '--include=dev', '--no-audit', '--no-fund'],
+      180_000,
+      { NODE_ENV: undefined, npm_config_production: 'false' }
+    );
     if (npmRes.stdout) log(npmRes.stdout);
 
     log('==> Building production frontend (npm run build)...');
-    const buildRes = await runCmd('npm', ['run', 'build'], 180_000);
+    const buildRes = await runCmd('npm', ['run', 'build'], 180_000, {
+      NODE_ENV: 'production',
+    });
     if (buildRes.stdout) log(buildRes.stdout);
+
+    // Ensure tsx runtime is present before exiting for systemd restart
+    await fs.access(path.join(APP_DIR, 'node_modules', '.bin', 'tsx'));
 
     log('==> Update complete. Restarting service via systemd...');
     updateInProgress = false;
