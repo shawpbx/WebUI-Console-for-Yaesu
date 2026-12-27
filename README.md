@@ -1,3 +1,8 @@
+> [!WARNING]
+> **Experimental Software — Use at Your Own Risk**
+>
+> This project is experimental and intended for amateur radio use only. Because it directly controls transceiver CAT commands and PTT keying, please test carefully and verify your radio settings before transmitting. Provided "as is" without warranty of any kind; the developer is not responsible for any hardware damage, misconfiguration, or lost data.
+
 # Yaesu SCU-Web Console (FT-710 & FTX-1)
 
 Self-hosted Raspberry Pi 4 remote control and low-latency audio server for **Yaesu FT-710** and **Yaesu FTX-1** transceivers over USB.
