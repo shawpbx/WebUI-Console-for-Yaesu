@@ -302,7 +302,7 @@ export const AudioPttDeck: React.FC<AudioPttDeckProps> = ({
             <div className="flex items-center gap-2 font-mono tabular-nums">
               {audioEnabled && state.squelchMuted && (
                 <span className="text-[11px] font-semibold text-amber-300">
-                  ● MUTED (BY00)
+                  ● MUTED ({state.model === 'FTX-1' ? 'SQL' : 'BY00'})
                 </span>
               )}
               <span className="text-sky-300">{state.rxAudioGain}%</span>
@@ -394,7 +394,7 @@ export const AudioPttDeck: React.FC<AudioPttDeckProps> = ({
             <input
               type="range"
               min={0}
-              max={100}
+              max={state.model === 'FTX-1' ? 255 : 100}
               value={state.squelch}
               onChange={(e) => onAction('setSquelch', { value: Number(e.target.value) })}
               className="flex-1 rig-slider"
@@ -418,22 +418,30 @@ export const AudioPttDeck: React.FC<AudioPttDeckProps> = ({
                 {state.squelchGateMode === 'open'
                   ? '● BYPASS (OPEN)'
                   : state.squelchMuted
-                    ? '● MUTED (BY00)'
-                    : '● OPEN (BY10)'}
+                    ? state.model === 'FTX-1'
+                      ? '● MUTED (RI0 SQL)'
+                      : '● MUTED (BY00)'
+                    : state.model === 'FTX-1'
+                      ? '● OPEN (RI0 BUSY)'
+                      : '● OPEN (BY10)'}
               </span>
             </div>
             <div className="grid grid-cols-2 gap-1.5">
               <button
                 type="button"
                 onClick={() => onAction('setSquelchGate', { mode: 'auto' })}
-                title="Automatically mute RX USB audio when radio BY; reports squelch/TSQ closed (BY00;)"
+                title={
+                  state.model === 'FTX-1'
+                    ? 'Automatically mute RX USB audio when FTX-1 RI0; P8 reports SQL Closed (0) and unmute on SQL Open (1)'
+                    : 'Automatically mute RX USB audio when FT-710 BY; reports squelch/TSQ closed (BY00;)'
+                }
                 className={`py-1.5 px-2 text-[11px] font-mono font-semibold rounded border transition-colors whitespace-nowrap cursor-pointer ${
                   state.squelchGateMode === 'auto'
                     ? 'bg-emerald-500/20 border-emerald-400 text-emerald-300'
                     : 'bg-[#161C27] hover:bg-[#1E2736] border-[#242E40] text-slate-300'
                 }`}
               >
-                Auto (BY;)
+                {state.model === 'FTX-1' ? 'Auto (RI0;)' : 'Auto (BY;)'}
               </button>
               <button
                 type="button"

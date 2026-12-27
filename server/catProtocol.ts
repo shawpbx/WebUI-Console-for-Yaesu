@@ -181,9 +181,11 @@ export function buildSetPowerSwitch(on: boolean): string {
   return on ? 'PS1;' : 'PS0;';
 }
 
-export function buildSetSquelch(level: number, vfo: 0 | 1 = 0): string {
-  // Yaesu FTX-1 & FT-710: SQ P1 P2 P2 P2; (P1=0 Main, P2=000-100)
-  const clamped = Math.max(0, Math.min(100, Math.round(level)));
+export function buildSetSquelch(level: number, model: RadioModel = 'FT-710', vfo: 0 | 1 = 0): string {
+  // FTX-1 CAT Manual (2507-B) p.24: SQ P1 P2 P2 P2; P2 = 000 - 255
+  // FT-710 CAT Manual: SQ P1 P2 P2 P2; P2 = 000 - 100
+  const maxVal = model === 'FTX-1' ? 255 : 100;
+  const clamped = Math.max(0, Math.min(maxVal, Math.round(level)));
   return `SQ${vfo}${padNumber(clamped, 3)};`;
 }
 
@@ -738,12 +740,13 @@ export function parseCatResponse(
     case 'SQ': {
       if (args.length >= 4 && args[0] === '0') {
         const v = parseInt(args.slice(1, 4), 10);
-        if (!Number.isNaN(v)) return { squelch: Math.max(0, Math.min(100, v)) };
+        const maxVal = state.model === 'FTX-1' ? 255 : 100;
+        if (!Number.isNaN(v)) return { squelch: Math.max(0, Math.min(maxVal, v)) };
       }
       return null;
     }
     case 'BY': {
-      // Yaesu BY P1 P2; -> P1=0: Main squelch/TSQ closed (BY00;), P1=1: open/busy (BY10;)
+      // FT-710 BY P1 P2; -> P1=0: Main squelch/TSQ closed (BY00;), P1=1: open/busy (BY10;)
       if (args.length >= 2 && (args[0] === '0' || args[0] === '1')) {
         return { rxBusy: args[0] === '1' };
       }
@@ -796,14 +799,17 @@ export function parseCatResponse(
       return null;
     }
     case 'RI': {
-      // FTX-1 Radio Information RI P1 P2 P3 P4 P5 P6 P7 P8;
+      // FTX-1 Radio Information (Manual 2507-B p.22): RI P1 P2 P3 P4 P5 P6 P7 P8;
+      // P2=Hi-SWR, P4=RX/TX, P6=ATU Tuning, P8(args[7])=0:SQL Closed / 1:SQL Open (BUSY)
       if (args.length >= 8) {
         const hiSwr = args[1] === '1';
         const tx = args[3] === '1';
         const tuning = args[5] === '1';
+        const sqlOpen = args[7] === '1';
         return {
           hiSwr,
           txActive: tx,
+          rxBusy: sqlOpen,
           ...(tuning
             ? { atuState: 'tuning' as const }
             : state.atuState === 'tuning'

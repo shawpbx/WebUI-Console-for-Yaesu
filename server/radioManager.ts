@@ -577,7 +577,7 @@ export class RadioManager extends EventEmitter {
       'AG0;',
       'RG0;',
       'SQ0;',
-      'BY;',
+      ...(profile.model === 'FTX-1' ? [] : ['BY;']),
       'MG;',
       'TX;',
       'MX;',
@@ -613,7 +613,9 @@ export class RadioManager extends EventEmitter {
         this.enqueueCommand('RM4;', true); // ALC
       } else {
         this.enqueueCommand('SM0;', true); // S-Meter
-        this.enqueueCommand('BY;', true); // Squelch / TSQ busy state for RX audio gate
+        // Poll squelch/TSQ open state for RX audio gate:
+        // FTX-1 uses RI0; (P8 = 0 SQL Closed / 1 SQL Open BUSY); FT-710 uses BY; (BY00;/BY10;)
+        this.enqueueCommand(this.state.model === 'FTX-1' ? 'RI0;' : 'BY;', true);
       }
 
       // While ATU is actively tuning, poll AC; (and RI0; on FTX-1) so UI clears tuning as soon as done
@@ -919,7 +921,8 @@ export class RadioManager extends EventEmitter {
 
   private writeRawImmediate(frame: string, quiet = false): void {
     if (!RAW_CAT_REGEX.test(frame)) return;
-    const isMeterPoll = frame === 'SM0;' || frame === 'BY;' || frame.startsWith('RM');
+    const isMeterPoll =
+      frame === 'SM0;' || frame === 'BY;' || frame === 'RI0;' || frame.startsWith('RM');
     if (!isMeterPoll && !quiet) {
       this.pushCatLog('TX', frame);
     }
@@ -955,7 +958,11 @@ export class RadioManager extends EventEmitter {
   }
 
   private handleCatFrame(frame: string): void {
-    const isMeter = frame.startsWith('SM') || frame.startsWith('RM') || frame.startsWith('BY');
+    const isMeter =
+      frame.startsWith('SM') ||
+      frame.startsWith('RM') ||
+      frame.startsWith('BY') ||
+      frame.startsWith('RI');
     if (!isMeter) {
       this.pushCatLog('RX', frame);
     }
@@ -1131,7 +1138,7 @@ export class RadioManager extends EventEmitter {
       this.audioBridge.setTxEnabled(this.state.txActive);
       this.syncAudioSquelchGate();
       this.audioBridge.updateSynthHints(this.state.vfoAHz, this.state.dnrLevel);
-      this.enqueueCommand('BY;', true);
+      this.enqueueCommand(this.state.model === 'FTX-1' ? 'RI0;' : 'BY;', true);
     } else {
       this.audioBridge.stop();
     }
@@ -1556,11 +1563,12 @@ export class RadioManager extends EventEmitter {
         break;
       }
       case 'setSquelch': {
-        const v = Math.max(0, Math.min(100, Math.round(Number(payload.value) || 0)));
-        this.enqueueCommand(buildSetSquelch(v, 0));
+        const maxSq = profile.model === 'FTX-1' ? 255 : 100;
+        const v = Math.max(0, Math.min(maxSq, Math.round(Number(payload.value) || 0)));
+        this.enqueueCommand(buildSetSquelch(v, profile.model, 0));
         this.state.squelch = v;
         if (!this.state.aiEnabled) this.enqueueCommand('SQ0;');
-        this.enqueueCommand('BY;', true);
+        this.enqueueCommand(profile.model === 'FTX-1' ? 'RI0;' : 'BY;', true);
         this.emitState();
         break;
       }
@@ -1569,14 +1577,15 @@ export class RadioManager extends EventEmitter {
         this.state.squelchGateMode = mode;
         this.syncAudioSquelchGate();
         this.persistActiveProfilePatch({ squelchGateMode: mode });
+        const sqlCmd = profile.model === 'FTX-1' ? 'RI0;' : 'BY;';
         this.pushCatLog(
           'SYS',
           mode === 'auto'
-            ? 'RX Audio Squelch Gate set to Auto (BY;)'
+            ? `RX Audio Squelch Gate set to Auto (${sqlCmd})`
             : 'RX Audio Squelch Gate set to Always Open (bypass)'
         );
         if (mode === 'auto') {
-          this.enqueueCommand('BY;', true);
+          this.enqueueCommand(sqlCmd, true);
         }
         this.emitState();
         break;

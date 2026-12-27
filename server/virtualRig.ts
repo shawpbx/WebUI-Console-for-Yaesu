@@ -373,7 +373,8 @@ export class VirtualYaesuRig extends EventEmitter {
       case 'RI': {
         const tx = this.txActive ? '1' : '0';
         const tuning = this.atuState === 3 || this.atuState === 2 ? '1' : '0';
-        respond(`RI000${tx}0${tuning}00;`);
+        const sqlOpen = this.isVirtualSquelchOpen() ? '1' : '0';
+        respond(`RI000${tx}0${tuning}0${sqlOpen};`);
         break;
       }
       case 'EX': {
@@ -731,13 +732,15 @@ export class VirtualYaesuRig extends EventEmitter {
           if (this.aiEnabled) respond(`RG0${padNumber(this.rfGain, 3)};`);
         }
         break;
-      case 'SQ':
+      case 'SQ': {
+        const maxSq = this.profile.model === 'FTX-1' ? 255 : 100;
         if (args.length === 1) respond(`SQ0${padNumber(this.squelch, 3)};`);
         else if (args.length >= 4) {
-          this.squelch = Math.max(0, Math.min(100, parseInt(args.slice(1, 4), 10) || 0));
+          this.squelch = Math.max(0, Math.min(maxSq, parseInt(args.slice(1, 4), 10) || 0));
           if (this.aiEnabled) respond(`SQ0${padNumber(this.squelch, 3)};`);
         }
         break;
+      }
       case 'MG':
         if (args === '') respond(`MG${padNumber(this.micGain, 3)};`);
         else {
@@ -746,10 +749,11 @@ export class VirtualYaesuRig extends EventEmitter {
         }
         break;
       case 'BY': {
-        // Squelch open (BY10;) when squelch === 0 or simulated signal exceeds squelch threshold
-        const hasSignal =
-          this.squelch === 0 ||
-          (!this.txActive && (this.lastSMeterRaw / 255) * 100 >= this.squelch);
+        if (this.profile.model === 'FTX-1') {
+          respond('?;');
+          break;
+        }
+        const hasSignal = this.isVirtualSquelchOpen();
         respond(`BY${hasSignal ? '1' : '0'}0;`);
         break;
       }
@@ -799,5 +803,13 @@ export class VirtualYaesuRig extends EventEmitter {
       default:
         break;
     }
+  }
+
+  private isVirtualSquelchOpen(): boolean {
+    if (this.squelch === 0) return true;
+    if (this.txActive) return false;
+    const maxSq = this.profile.model === 'FTX-1' ? 255 : 100;
+    const thresholdRaw = (this.squelch / maxSq) * 255;
+    return this.lastSMeterRaw >= thresholdRaw;
   }
 }
