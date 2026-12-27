@@ -61,9 +61,15 @@ udevadm control --reload-rules
 udevadm trigger
 
 echo "==> [5/7] Installing npm dependencies and building production frontend..."
+RUN_GROUP="$(id -gn "${RUN_USER}")"
+RUN_HOME="$(getent passwd "${RUN_USER}" | cut -d: -f6)"
+chown -R "${RUN_USER}:${RUN_GROUP}" "${APP_DIR}"
+if [[ -d "${RUN_HOME}/.npm" ]]; then
+  chown -R "${RUN_USER}:${RUN_GROUP}" "${RUN_HOME}/.npm"
+fi
 cd "${APP_DIR}"
-sudo -u "${RUN_USER}" npm install
-sudo -u "${RUN_USER}" npm run build
+sudo -H -u "${RUN_USER}" npm install
+sudo -H -u "${RUN_USER}" npm run build
 
 echo "==> [6/7] Preparing .env configuration..."
 if [[ ! -f "${APP_DIR}/.env" ]]; then
