@@ -1,0 +1,6 @@
+{
+  "name": "Yaesu SCU-Web Console",
+  "description": "Self-hosted Raspberry Pi 4 remote control and low-latency audio server for Yaesu FT-710 and FTX-1 transceivers.",
+  "requestFramePermissions": ["microphone"],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

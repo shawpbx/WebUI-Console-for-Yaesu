@@ -1,0 +1,73 @@
+@import "tailwindcss";
+@custom-variant dark (&:where(.dark, .dark *));
+
+@layer base {
+  :root {
+    --font-sans: 'Plus Jakarta Sans', system-ui, -apple-system, sans-serif;
+    --font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, monospace;
+  }
+
+  body {
+    font-family: var(--font-sans);
+    background-color: #0A0D12;
+    color: #E6EDF6;
+    overflow-x: hidden;
+  }
+
+  code, pre, .font-mono {
+    font-family: var(--font-mono);
+  }
+}
+
+/* Precision instrument range slider styling */
+input[type="range"].rig-slider {
+  -webkit-appearance: none;
+  appearance: none;
+  background: transparent;
+  cursor: pointer;
+}
+
+input[type="range"].rig-slider::-webkit-slider-runnable-track {
+  height: 4px;
+  border-radius: 2px;
+  background: #1E2736;
+}
+
+input[type="range"].rig-slider::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 14px;
+  height: 14px;
+  border-radius: 2px;
+  background: #38BDF8;
+  border: 1px solid #0A0D12;
+  margin-top: -5px;
+  transition: transform 120ms cubic-bezier(0.16, 1, 0.3, 1), background-color 120ms ease;
+}
+
+input[type="range"].rig-slider:hover::-webkit-slider-thumb {
+  background: #7DD3FC;
+  transform: scale(1.1);
+}
+
+input[type="range"].rig-slider.amber::-webkit-slider-thumb {
+  background: #F59E0B;
+}
+
+input[type="range"].rig-slider.amber:hover::-webkit-slider-thumb {
+  background: #FBBF24;
+}
+
+input[type="range"].rig-slider::-moz-range-track {
+  height: 4px;
+  border-radius: 2px;
+  background: #1E2736;
+}
+
+input[type="range"].rig-slider::-moz-range-thumb {
+  width: 14px;
+  height: 14px;
+  border-radius: 2px;
+  background: #38BDF8;
+  border: 1px solid #0A0D12;
+}

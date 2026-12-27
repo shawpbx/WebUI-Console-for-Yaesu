@@ -1,0 +1,341 @@
+import React, { useState } from 'react';
+import {
+  AlertTriangle,
+  Mic,
+  MicOff,
+  RadioTower,
+  Send,
+  ShieldAlert,
+  Terminal,
+  Volume2,
+  VolumeX,
+} from 'lucide-react';
+import type { CatLogEntry, RadioState } from '../types';
+
+interface AudioPttDeckProps {
+  state: RadioState;
+  audioEnabled: boolean;
+  micArmed: boolean;
+  micError: string | null;
+  rxLevel: number;
+  txLevel: number;
+  wsRttMs: number | null;
+  catLog: CatLogEntry[];
+  onToggleAudio: () => void;
+  onArmMic: () => void;
+  onPttChange: (active: boolean, mode: 'ptt' | 'mox') => void;
+  onAction: (action: string, payload?: Record<string, unknown>) => void;
+}
+
+export const AudioPttDeck: React.FC<AudioPttDeckProps> = ({
+  state,
+  audioEnabled,
+  micArmed,
+  micError,
+  rxLevel,
+  txLevel,
+  wsRttMs,
+  catLog,
+  onToggleAudio,
+  onArmMic,
+  onPttChange,
+  onAction,
+}) => {
+  const [showCatTerminal, setShowCatTerminal] = useState(false);
+  const [rawCatInput, setRawCatInput] = useState('');
+
+  const handleRawCatSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    const trimmed = rawCatInput.trim();
+    if (!trimmed) return;
+    const normalized = trimmed.endsWith(';') ? trimmed : `${trimmed};`;
+    onAction('rawCat', { command: normalized });
+    setRawCatInput('');
+  };
+
+  return (
+    <aside className="space-y-4">
+      {/* PTT & Dead-Man's Switch Card */}
+      <section className="bg-[#11161F] border border-[#232C3D] rounded-lg p-5 space-y-4">
+        <div className="flex items-center justify-between">
+          <h2 className="text-xs font-semibold text-slate-300 tracking-wide">
+            Transmit Control (PTT / MOX)
+          </h2>
+          <span
+            className={`text-xs font-mono font-semibold ${
+              state.txActive ? 'text-rose-400' : 'text-emerald-400'
+            }`}
+          >
+            {state.txActive ? '● ON AIR (TX)' : '● STANDBY (RX)'}
+          </span>
+        </div>
+
+        {state.pttWatchdogTripped && (
+          <div className="flex items-start justify-between gap-2 bg-rose-950/60 border border-rose-700/70 rounded p-3 text-xs text-rose-200">
+            <div className="flex items-start gap-2">
+              <ShieldAlert className="w-4 h-4 text-rose-400 shrink-0 mt-0.5" />
+              <span>
+                Dead-man&apos;s switch unkeyed transmitter after heartbeat timeout (&gt;1.5 s).
+              </span>
+            </div>
+            <button
+              type="button"
+              onClick={() => onAction('clearWatchdog')}
+              className="text-rose-300 hover:text-white underline shrink-0 cursor-pointer"
+            >
+              Clear
+            </button>
+          </div>
+        )}
+
+        <div className="grid grid-cols-3 gap-2">
+          <button
+            type="button"
+            onPointerDown={(e) => {
+              e.currentTarget.setPointerCapture(e.pointerId);
+              onPttChange(true, 'ptt');
+            }}
+            onPointerUp={() => onPttChange(false, 'ptt')}
+            onPointerCancel={() => onPttChange(false, 'ptt')}
+            className={`col-span-2 py-4 px-4 rounded font-semibold text-sm flex items-center justify-center gap-2 border transition-colors select-none cursor-pointer ${
+              state.txActive && !state.moxActive
+                ? 'bg-rose-600 border-rose-400 text-white'
+                : 'bg-[#1A1318] hover:bg-rose-950/70 border-rose-800/70 text-rose-200'
+            }`}
+          >
+            <RadioTower className="w-4 h-4" />
+            {state.txActive && !state.moxActive ? 'TRANSMITTING' : 'HOLD TO PTT'}
+          </button>
+
+          <button
+            type="button"
+            onClick={() => onPttChange(!state.moxActive, 'mox')}
+            className={`py-4 px-3 rounded font-mono font-semibold text-xs border transition-colors cursor-pointer ${
+              state.moxActive
+                ? 'bg-rose-600 border-rose-400 text-white'
+                : 'bg-[#161C27] hover:bg-[#1E2736] border-[#263247] text-slate-200'
+            }`}
+          >
+            MOX {state.moxActive ? 'ON' : 'OFF'}
+          </button>
+        </div>
+
+        <div className="flex items-center justify-between text-xs font-mono text-slate-400 pt-2 border-t border-[#1D2534]">
+          <span>Dead-Man Guard: 1500 ms</span>
+          <span className="tabular-nums">
+            RTT {wsRttMs !== null ? `${wsRttMs} ms` : '—'}
+          </span>
+        </div>
+      </section>
+
+      {/* Low-Latency Bidirectional Audio Bridge */}
+      <section className="bg-[#11161F] border border-[#232C3D] rounded-lg p-5 space-y-4">
+        <div className="flex items-center justify-between">
+          <div>
+            <h2 className="text-xs font-semibold text-slate-300 tracking-wide">
+              USB Audio CODEC Bridge
+            </h2>
+            <p className="text-[11px] font-mono text-slate-500 mt-0.5">
+              {state.audioBackend === 'alsa-pcm'
+                ? `ALSA Hardware · ${state.sampleRate / 1000} kHz`
+                : state.audioBackend === 'virtual-synth'
+                  ? `Virtual Monitor · ${state.sampleRate / 1000} kHz`
+                  : 'Audio Stream Idle'}
+            </p>
+          </div>
+          <div className="flex items-center gap-1.5">
+            <button
+              type="button"
+              onClick={onToggleAudio}
+              className={`flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded border transition-colors whitespace-nowrap cursor-pointer ${
+                audioEnabled
+                  ? 'bg-sky-500/20 border-sky-400 text-sky-300'
+                  : 'bg-[#161C27] hover:bg-[#1E2736] border-[#263247] text-slate-200'
+              }`}
+            >
+              {audioEnabled ? <Volume2 className="w-3.5 h-3.5" /> : <VolumeX className="w-3.5 h-3.5" />}
+              {audioEnabled ? 'RX Audio On' : 'Start Audio'}
+            </button>
+            <button
+              type="button"
+              onClick={onArmMic}
+              disabled={!audioEnabled}
+              className={`flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-semibold rounded border transition-colors whitespace-nowrap cursor-pointer disabled:opacity-40 ${
+                micArmed
+                  ? 'bg-emerald-500/20 border-emerald-400 text-emerald-300'
+                  : 'bg-[#161C27] hover:bg-[#1E2736] border-[#263247] text-slate-300'
+              }`}
+              title="Enable browser microphone for remote TX voice"
+            >
+              {micArmed ? <Mic className="w-3.5 h-3.5" /> : <MicOff className="w-3.5 h-3.5" />}
+              Mic
+            </button>
+          </div>
+        </div>
+
+        {micError && (
+          <div className="flex items-center gap-2 text-xs text-amber-300 bg-amber-950/40 border border-amber-800/60 rounded px-3 py-2">
+            <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
+            <span>{micError}</span>
+          </div>
+        )}
+
+        {/* RX AF Gain */}
+        <div className="space-y-1.5">
+          <div className="flex items-center justify-between text-xs">
+            <label htmlFor="rx-af-gain" className="text-slate-300 font-medium">
+              RX AF Gain (Bridge)
+            </label>
+            <span className="font-mono tabular-nums text-sky-300">{state.rxAudioGain}%</span>
+          </div>
+          <input
+            id="rx-af-gain"
+            type="range"
+            min={0}
+            max={150}
+            step={1}
+            value={state.rxAudioGain}
+            onChange={(e) => onAction('setRxAudioGain', { percent: Number(e.target.value) })}
+            className="w-full rig-slider"
+          />
+          <div className="h-1.5 bg-[#0A0E15] rounded overflow-hidden">
+            <div
+              className="h-full bg-sky-400 transition-all duration-75"
+              style={{ width: `${Math.min(100, Math.round(rxLevel * 100))}%` }}
+            />
+          </div>
+        </div>
+
+        {/* TX Mic Gain */}
+        <div className="space-y-1.5">
+          <div className="flex items-center justify-between text-xs">
+            <label htmlFor="tx-mic-gain" className="text-slate-300 font-medium">
+              TX Mic Gain (Bridge)
+            </label>
+            <span className="font-mono tabular-nums text-amber-300">{state.txAudioGain}%</span>
+          </div>
+          <input
+            id="tx-mic-gain"
+            type="range"
+            min={0}
+            max={150}
+            step={1}
+            value={state.txAudioGain}
+            onChange={(e) => onAction('setTxAudioGain', { percent: Number(e.target.value) })}
+            className="w-full rig-slider amber"
+          />
+          <div className="h-1.5 bg-[#0A0E15] rounded overflow-hidden">
+            <div
+              className="h-full bg-amber-400 transition-all duration-75"
+              style={{ width: `${Math.min(100, Math.round(txLevel * 100))}%` }}
+            />
+          </div>
+        </div>
+
+        {/* Radio Internal Gains (CAT AG0 / RG0 / MG) */}
+        <div className="pt-3 border-t border-[#1D2534] space-y-2.5">
+          <div className="flex items-center gap-3">
+            <span className="text-xs text-slate-400 w-16">Rig AF</span>
+            <input
+              type="range"
+              min={0}
+              max={255}
+              value={state.afGain}
+              onChange={(e) => onAction('setAfGain', { value: Number(e.target.value) })}
+              className="flex-1 rig-slider"
+            />
+            <span className="text-xs font-mono tabular-nums text-slate-300 w-8 text-right">
+              {state.afGain}
+            </span>
+          </div>
+          <div className="flex items-center gap-3">
+            <span className="text-xs text-slate-400 w-16">RF Gain</span>
+            <input
+              type="range"
+              min={0}
+              max={255}
+              value={state.rfGain}
+              onChange={(e) => onAction('setRfGain', { value: Number(e.target.value) })}
+              className="flex-1 rig-slider"
+            />
+            <span className="text-xs font-mono tabular-nums text-slate-300 w-8 text-right">
+              {state.rfGain}
+            </span>
+          </div>
+          <div className="flex items-center gap-3">
+            <span className="text-xs text-slate-400 w-16">Rig Mic</span>
+            <input
+              type="range"
+              min={0}
+              max={100}
+              value={state.micGain}
+              onChange={(e) => onAction('setMicGain', { value: Number(e.target.value) })}
+              className="flex-1 rig-slider amber"
+            />
+            <span className="text-xs font-mono tabular-nums text-slate-300 w-8 text-right">
+              {state.micGain}
+            </span>
+          </div>
+        </div>
+      </section>
+
+      {/* Collapsible Raw Yaesu CAT Console */}
+      <section className="bg-[#11161F] border border-[#232C3D] rounded-lg overflow-hidden">
+        <button
+          type="button"
+          onClick={() => setShowCatTerminal((prev) => !prev)}
+          className="w-full px-5 py-3.5 flex items-center justify-between text-xs font-semibold text-slate-300 hover:bg-[#161D29] transition-colors cursor-pointer"
+        >
+          <span className="flex items-center gap-2">
+            <Terminal className="w-3.5 h-3.5 text-sky-400" />
+            CAT Protocol Monitor (AI1: {state.aiEnabled ? 'ON' : 'OFF'})
+          </span>
+          <span className="font-mono text-slate-500">{showCatTerminal ? 'Hide' : 'Show'}</span>
+        </button>
+
+        {showCatTerminal && (
+          <div className="px-4 pb-4 space-y-2.5 border-t border-[#1D2534]">
+            <div className="mt-3 h-40 overflow-y-auto bg-[#080B10] border border-[#1B2433] rounded p-2.5 font-mono text-[11px] space-y-1">
+              {catLog.length === 0 ? (
+                <div className="text-slate-500">Waiting for CAT traffic...</div>
+              ) : (
+                catLog.slice(-30).map((entry, idx) => (
+                  <div key={`${entry.ts}-${idx}`} className="flex items-baseline gap-2">
+                    <span
+                      className={
+                        entry.dir === 'TX'
+                          ? 'text-sky-400 font-semibold w-7 shrink-0'
+                          : entry.dir === 'RX'
+                            ? 'text-emerald-400 font-semibold w-7 shrink-0'
+                            : 'text-amber-400 font-semibold w-7 shrink-0'
+                      }
+                    >
+                      {entry.dir}
+                    </span>
+                    <span className="text-slate-300 break-all">{entry.frame}</span>
+                  </div>
+                ))
+              )}
+            </div>
+            <form onSubmit={handleRawCatSubmit} className="flex gap-2">
+              <input
+                type="text"
+                value={rawCatInput}
+                onChange={(e) => setRawCatInput(e.target.value)}
+                placeholder="e.g. FA; or MD02; or ID;"
+                className="flex-1 px-2.5 py-1.5 text-xs font-mono bg-[#0A0D12] border border-[#263247] rounded text-slate-100 placeholder:text-slate-500 focus:outline-none focus:border-sky-400"
+              />
+              <button
+                type="submit"
+                className="px-3 py-1.5 text-xs font-semibold rounded bg-[#1A2434] hover:bg-[#233046] border border-[#2B3950] text-sky-300 flex items-center gap-1 cursor-pointer"
+              >
+                <Send className="w-3 h-3" />
+                Send
+              </button>
+            </form>
+          </div>
+        )}
+      </section>
+    </aside>
+  );
+};
