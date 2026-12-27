@@ -2,6 +2,8 @@
 
 Self-hosted Raspberry Pi 4 remote control and low-latency audio server for **Yaesu FT-710** and **Yaesu FTX-1** transceivers over USB.
 
+**GitHub Repository:** https://github.com/shawpbx/WebUI-Console-for-Yaesu
+
 ## Directory Structure
 
 ```text
@@ -41,15 +43,11 @@ Self-hosted Raspberry Pi 4 remote control and low-latency audio server for **Yae
 - **Yaesu FTX-1 Firmware**: Ensure MAIN firmware is **Ver. 1.08 or later** (`[FUNC]` → `EXTENSION SETTING` → `SOFT VERSION`), as earlier versions do not support CAT over USB.
 
 ### 2. Copy the Project to the Raspberry Pi
-SSH into your Raspberry Pi and place the project folder in `/opt/yaesu-webui` (or your home directory):
+SSH into your Raspberry Pi and clone the repository:
 
 ```bash
-# Example using git:
-git clone <your-repo-url> ~/yaesu-webui
-cd ~/yaesu-webui
-
-# Or copy from another machine via scp:
-# scp -r ./yaesu-webui pi@<raspberry-pi-ip>:~/yaesu-webui
+git clone https://github.com/shawpbx/WebUI-Console-for-Yaesu.git ~/WebUI-Console-for-Yaesu
+cd ~/WebUI-Console-for-Yaesu
 ```
 
 ### 3. Run the Single-Script Installer
