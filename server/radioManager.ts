@@ -191,6 +191,27 @@ export class RadioManager extends EventEmitter {
     return this.getState();
   }
 
+  private async openPortWithRetry(port: SerialPort, attempts = 2): Promise<void> {
+    let lastErr: unknown;
+    for (let i = 0; i < attempts; i++) {
+      try {
+        await new Promise<void>((resolve, reject) => {
+          port.open((err) => (err ? reject(err) : resolve()));
+        });
+        return;
+      } catch (err) {
+        lastErr = err;
+        const msg = err instanceof Error ? err.message : String(err);
+        if (i + 1 < attempts && msg.toLowerCase().includes('input/output error')) {
+          await new Promise((r) => setTimeout(r, 350));
+          continue;
+        }
+        throw err;
+      }
+    }
+    throw lastErr;
+  }
+
   private async openSerialTransport(profile: RadioProfile): Promise<void> {
     try {
       this.enhancedSerial = new SerialPort({
@@ -199,12 +220,11 @@ export class RadioManager extends EventEmitter {
         dataBits: 8,
         stopBits: profile.stopBits,
         parity: 'none',
+        hupcl: false,
         autoOpen: false,
       });
 
-      await new Promise<void>((resolve, reject) => {
-        this.enhancedSerial!.open((err) => (err ? reject(err) : resolve()));
-      });
+      await this.openPortWithRetry(this.enhancedSerial, 2);
 
       this.enhancedSerial.on('data', (chunk: Buffer) => {
         this.handleIncomingSerialText(chunk.toString('ascii'));
@@ -233,11 +253,10 @@ export class RadioManager extends EventEmitter {
             dataBits: 8,
             stopBits: 1,
             parity: 'none',
+            hupcl: false,
             autoOpen: false,
           });
-          await new Promise<void>((resolve, reject) => {
-            this.standardSerial!.open((err) => (err ? reject(err) : resolve()));
-          });
+          await this.openPortWithRetry(this.standardSerial, 2);
           // Ensure keying lines start unasserted (safe RX)
           this.standardSerial.set({ rts: false, dtr: false });
         } catch (stdErr) {
@@ -719,6 +738,12 @@ export class RadioManager extends EventEmitter {
           this.enqueueCommand(raw);
         } else {
           this.pushCatLog('SYS', `Rejected invalid CAT frame: ${raw.slice(0, 32)}`);
+        }
+        break;
+      }
+      case 'reconnect': {
+        if (this.activeProfileId) {
+          void this.selectProfile(this.activeProfileId);
         }
         break;
       }

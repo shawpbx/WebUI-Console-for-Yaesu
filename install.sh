@@ -54,8 +54,9 @@ usermod -aG dialout,audio "${RUN_USER}"
 echo "==> [4/7] Installing udev rule for Silicon Labs CP210x Dual UART bridges..."
 cat <<'EOF' >/etc/udev/rules.d/99-yaesu-cp210x.rules
 # Silicon Labs CP2105 / CP210x Dual UART Bridge used in Yaesu FT-710 & FTX-1
-SUBSYSTEM=="tty", ATTRS{idVendor}=="10c4", ATTRS{idProduct}=="ea70", MODE="0660", GROUP="dialout"
-SUBSYSTEM=="tty", ATTRS{idVendor}=="10c4", ATTRS{idProduct}=="ea60", MODE="0660", GROUP="dialout"
+SUBSYSTEM=="tty", ATTRS{idVendor}=="10c4", ATTRS{idProduct}=="ea70", MODE="0660", GROUP="dialout", ENV{ID_MM_DEVICE_IGNORE}="1"
+SUBSYSTEM=="tty", ATTRS{idVendor}=="10c4", ATTRS{idProduct}=="ea60", MODE="0660", GROUP="dialout", ENV{ID_MM_DEVICE_IGNORE}="1"
+ACTION=="add", SUBSYSTEM=="usb", ATTR{idVendor}=="10c4", ATTR{idProduct}=="ea70", ATTR{power/control}="on"
 EOF
 udevadm control --reload-rules
 udevadm trigger

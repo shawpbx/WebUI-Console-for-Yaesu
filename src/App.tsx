@@ -1,10 +1,11 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { ArrowDownToLine, LogOut, Settings, Wifi, WifiOff } from 'lucide-react';
+import { ArrowDownToLine, BookOpen, LogOut, RefreshCw, Settings, Wifi, WifiOff } from 'lucide-react';
 import { AudioPttDeck } from './components/AudioPttDeck';
 import { DspControlDeck } from './components/DspControlDeck';
 import { HardwareSetupModal, type SetupModalTab } from './components/HardwareSetupModal';
 import { LoginScreen } from './components/LoginScreen';
 import { MeterPanel } from './components/MeterPanel';
+import { RadioSettingsModal } from './components/RadioSettingsModal';
 import { VfoDisplay } from './components/VfoDisplay';
 import type { CatLogEntry, RadioProfile, RadioState } from './types';
 import { WebRigAudioEngine } from './utils/audioEngine';
@@ -22,6 +23,7 @@ export default function App() {
   const [catLog, setCatLog] = useState<CatLogEntry[]>([]);
   const [setupOpen, setSetupOpen] = useState(false);
   const [setupTab, setSetupTab] = useState<SetupModalTab>('profiles');
+  const [radioGuideOpen, setRadioGuideOpen] = useState(false);
 
   const [audioEnabled, setAudioEnabled] = useState(false);
   const [micArmed, setMicArmed] = useState(false);
@@ -350,10 +352,29 @@ export default function App() {
                   ? `USB CAT ${activeProfile?.baudRate || 38400} bps`
                   : 'Virtual Bench Transceiver'}
               </span>
+              <span aria-hidden="true">·</span>
+              <button
+                type="button"
+                onClick={() => setRadioGuideOpen(true)}
+                className="inline-flex items-center gap-1 text-sky-400 hover:text-sky-300 underline-offset-2 hover:underline cursor-pointer"
+              >
+                <BookOpen className="w-3.5 h-3.5" />
+                FTX-1 / FT-710 Menu Settings
+              </button>
             </div>
-            <div className="flex items-center gap-3">
+            <div className="flex flex-wrap items-center gap-3">
               {state.lastError && (
-                <span className="text-rose-400">{state.lastError}</span>
+                <>
+                  <span className="text-rose-400">{state.lastError}</span>
+                  <button
+                    type="button"
+                    onClick={() => sendAction('reconnect')}
+                    className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-[#161E2B] hover:bg-[#1F2A3C] border border-[#2B374C] text-sky-300 cursor-pointer"
+                  >
+                    <RefreshCw className="w-3 h-3" />
+                    Reconnect CAT
+                  </button>
+                </>
               )}
               <span
                 className={`flex items-center gap-1.5 ${
@@ -421,6 +442,12 @@ export default function App() {
           handleSelectProfile(id);
           setSetupOpen(false);
         }}
+      />
+
+      <RadioSettingsModal
+        open={radioGuideOpen}
+        activeModel={state?.model || 'FTX-1'}
+        onClose={() => setRadioGuideOpen(false)}
       />
     </div>
   );
