@@ -46,6 +46,13 @@ export class RadioManager extends EventEmitter {
     this.audioBridge.on('rx-frame', (buf: Buffer) => {
       this.emit('audio-rx', buf);
     });
+    this.audioBridge.on('error-message', (msg: string) => {
+      if (this.state) {
+        this.state.lastError = msg;
+        this.pushCatLog('SYS', msg);
+        this.emitState();
+      }
+    });
   }
 
   public async init(): Promise<void> {

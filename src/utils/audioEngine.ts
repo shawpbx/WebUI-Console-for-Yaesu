@@ -49,6 +49,13 @@ export class WebRigAudioEngine {
   public async enableMic(): Promise<{ ok: boolean; error?: string }> {
     if (this.micStream) return { ok: true };
     if (!this.ctx) return { ok: false, error: 'Start RX audio first' };
+    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+      return {
+        ok: false,
+        error:
+          'Browser microphone requires HTTPS (or localhost). RX audio works over HTTP; enable HTTPS or Tailscale HTTPS to transmit voice.',
+      };
+    }
     try {
       this.micStream = await navigator.mediaDevices.getUserMedia({
         audio: {

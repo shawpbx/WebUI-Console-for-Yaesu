@@ -2,6 +2,7 @@ import 'dotenv/config';
 import crypto from 'node:crypto';
 import fs from 'node:fs/promises';
 import http from 'node:http';
+import https from 'node:https';
 import path from 'node:path';
 import express from 'express';
 import { createServer as createViteServer } from 'vite';
@@ -161,8 +162,19 @@ async function startServer() {
     });
   }
 
-  // --- HTTP + WebSocket Server ---
-  const server = http.createServer(app);
+  // --- HTTP / Optional HTTPS + WebSocket Server ---
+  const tlsCertPath = process.env.TLS_CERT_PATH?.trim();
+  const tlsKeyPath = process.env.TLS_KEY_PATH?.trim();
+  const useTls = Boolean(tlsCertPath && tlsKeyPath);
+  const server = useTls
+    ? https.createServer(
+        {
+          cert: await fs.readFile(tlsCertPath!, 'utf8'),
+          key: await fs.readFile(tlsKeyPath!, 'utf8'),
+        },
+        app
+      )
+    : http.createServer(app);
   const wss = new WebSocketServer({ server, path: '/ws' });
   const clients = new Map<string, AuthedSocket>();
 
@@ -287,7 +299,8 @@ async function startServer() {
 
   const port = Number(process.env.PORT) || 3000;
   server.listen(port, '0.0.0.0', () => {
-    console.log(`Yaesu SCU-Web Console listening on http://0.0.0.0:${port}`);
+    const scheme = useTls ? 'https' : 'http';
+    console.log(`Yaesu SCU-Web Console listening on ${scheme}://0.0.0.0:${port}`);
   });
 }
 

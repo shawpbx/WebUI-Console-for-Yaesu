@@ -83,29 +83,38 @@ export class AudioBridge extends EventEmitter {
     this.startVirtualAudio();
   }
 
-  private startAlsaProcesses(capDev: string, playDev: string): boolean {
+  private startAlsaProcesses(capDev: string, playDev: string, lowLatencyFlags = true): boolean {
     try {
-      this.captureProc = spawn(
-        'arecord',
-        [
-          '-D',
-          capDev,
-          '-f',
-          'S16_LE',
-          '-c',
-          '1',
-          '-r',
-          String(this.sampleRate),
-          '-t',
-          'raw',
-          '--buffer-time=40000',
-          '--period-time=20000',
-        ],
-        { shell: false, stdio: ['ignore', 'pipe', 'pipe'] }
-      );
+      const baseArgs = [
+        '-f',
+        'S16_LE',
+        '-c',
+        '1',
+        '-r',
+        String(this.sampleRate),
+        '-t',
+        'raw',
+      ];
+      const timingArgs = lowLatencyFlags
+        ? ['--buffer-time=40000', '--period-time=20000']
+        : [];
 
-      this.captureProc.stdout?.on('data', (chunk: Buffer) => {
-        if (!this.active) return;
+      const capProc = spawn('arecord', ['-D', capDev, ...baseArgs, ...timingArgs], {
+        shell: false,
+        stdio: ['ignore', 'pipe', 'pipe'],
+      });
+      this.captureProc = capProc;
+
+      let capStderr = '';
+      let capGotData = false;
+
+      capProc.stderr?.on('data', (chunk: Buffer) => {
+        capStderr += chunk.toString('utf8');
+      });
+
+      capProc.stdout?.on('data', (chunk: Buffer) => {
+        if (!this.active || this.captureProc !== capProc) return;
+        capGotData = true;
         this.captureBuffer = Buffer.concat([this.captureBuffer, chunk]);
         while (this.captureBuffer.length >= this.frameBytes) {
           const rawFrame = this.captureBuffer.subarray(0, this.frameBytes);
@@ -118,33 +127,55 @@ export class AudioBridge extends EventEmitter {
         }
       });
 
-      this.captureProc.on('error', () => {
+      capProc.on('error', (err) => {
+        if (this.captureProc !== capProc) return;
+        this.emit('error-message', `ALSA capture failed to start (${capDev}): ${err.message}`);
         if (this.active && this.backend === 'alsa-pcm') {
           this.stopAlsaOnly();
           this.startVirtualAudio();
         }
       });
 
-      this.playbackProc = spawn(
-        'aplay',
-        [
-          '-D',
-          playDev,
-          '-f',
-          'S16_LE',
-          '-c',
-          '1',
-          '-r',
-          String(this.sampleRate),
-          '-t',
-          'raw',
-          '--buffer-time=40000',
-          '--period-time=20000',
-        ],
-        { shell: false, stdio: ['pipe', 'ignore', 'pipe'] }
-      );
+      capProc.on('close', (code) => {
+        if (!this.active || this.captureProc !== capProc) return;
+        if (code !== 0) {
+          const detail = capStderr.trim().split('\n').pop() || `exit code ${code}`;
+          if (lowLatencyFlags && !capGotData) {
+            this.stopAlsaOnly();
+            this.startAlsaProcesses(capDev, playDev, false);
+            return;
+          }
+          this.emit(
+            'error-message',
+            `ALSA RX capture error on ${capDev}: ${detail} — open Configure → USB Serial & ALSA Scan to bind your USB Audio CODEC.`
+          );
+          this.backend = 'idle';
+        }
+      });
 
-      this.playbackProc.on('error', () => {
+      const playProc = spawn('aplay', ['-D', playDev, ...baseArgs, ...timingArgs], {
+        shell: false,
+        stdio: ['pipe', 'ignore', 'pipe'],
+      });
+      this.playbackProc = playProc;
+
+      let playStderr = '';
+      playProc.stderr?.on('data', (chunk: Buffer) => {
+        playStderr += chunk.toString('utf8');
+      });
+
+      playProc.on('error', (err) => {
+        if (this.playbackProc !== playProc) return;
+        this.emit('error-message', `ALSA TX playback failed to start (${playDev}): ${err.message}`);
+        this.playbackProc = null;
+      });
+
+      playProc.on('close', (code) => {
+        if (!this.active || this.playbackProc !== playProc) return;
+        if (code !== 0) {
+          const detail = playStderr.trim().split('\n').pop() || `exit code ${code}`;
+          this.emit('error-message', `ALSA TX playback error on ${playDev}: ${detail}`);
+        }
         this.playbackProc = null;
       });
 
