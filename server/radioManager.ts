@@ -20,6 +20,7 @@ import {
   buildSetPowerSwitch,
   buildSetRepeaterOffset,
   buildSetRepeaterShift,
+  buildSetSquelch,
   buildSetToneMode,
   buildSetVfoMemoryMode,
   buildWriteMemoryChannel,
@@ -164,6 +165,7 @@ export class RadioManager extends EventEmitter {
       memoryScanProgress: null,
       afGain: 148,
       rfGain: 255,
+      squelch: 0,
       micGain: 45,
       rxAudioGain: 85,
       txAudioGain: 75,
@@ -569,6 +571,7 @@ export class RadioManager extends EventEmitter {
       'MC;',
       'AG0;',
       'RG0;',
+      'SQ0;',
       'MG;',
       'TX;',
       'MX;',
@@ -1528,6 +1531,14 @@ export class RadioManager extends EventEmitter {
       case 'setRfGain': {
         const v = Math.max(0, Math.min(255, Math.round(Number(payload.value) || 0)));
         this.enqueueCommand(`RG0${padNumber(v, 3)};`);
+        break;
+      }
+      case 'setSquelch': {
+        const v = Math.max(0, Math.min(100, Math.round(Number(payload.value) || 0)));
+        this.enqueueCommand(buildSetSquelch(v, 0));
+        this.state.squelch = v;
+        if (!this.state.aiEnabled) this.enqueueCommand('SQ0;');
+        this.emitState();
         break;
       }
       case 'setMicGain': {

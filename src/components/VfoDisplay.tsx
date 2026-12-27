@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   ArrowLeftRight,
   Bookmark,
@@ -39,18 +39,48 @@ const InteractiveFrequencyDigits: React.FC<DigitRowProps> = ({
   sizeClass,
   onTune,
 }) => {
+  const containerRef = useRef<HTMLDivElement | null>(null);
+  const latestRef = useRef({ hz, maxHz, onTune });
+  latestRef.current = { hz, maxHz, onTune };
+
   const padded = String(Math.max(0, Math.round(hz))).padStart(9, '0');
   const firstNonZero = Math.min(2, padded.search(/[1-9]/));
   const leadCutoff = firstNonZero === -1 ? 2 : firstNonZero;
 
   const stepBy = (power: number, delta: number) => {
-    const next = Math.max(30_000, Math.min(maxHz, hz + delta * power));
-    onTune(next);
+    const { hz: curHz, maxHz: curMax, onTune: tune } = latestRef.current;
+    const next = Math.max(30_000, Math.min(curMax, curHz + delta * power));
+    tune(next);
   };
+
+  // Attach native non-passive wheel listener so e.preventDefault() reliably blocks page scroll
+  useEffect(() => {
+    const el = containerRef.current;
+    if (!el) return;
+
+    const handleWheel = (e: WheelEvent) => {
+      e.preventDefault();
+      e.stopPropagation();
+      if (e.deltaY === 0) return;
+
+      const target = e.target as HTMLElement | null;
+      const digitEl = target?.closest<HTMLElement>('[data-digit-power]');
+      const power = digitEl ? Number(digitEl.dataset.digitPower) : 1_000;
+      if (Number.isFinite(power) && power > 0) {
+        stepBy(power, e.deltaY < 0 ? 1 : -1);
+      }
+    };
+
+    el.addEventListener('wheel', handleWheel, { passive: false });
+    return () => {
+      el.removeEventListener('wheel', handleWheel);
+    };
+  }, []);
 
   return (
     <div
-      className={`inline-flex items-baseline font-mono tabular-nums select-none tracking-tight ${sizeClass}`}
+      ref={containerRef}
+      className={`inline-flex items-baseline font-mono tabular-nums select-none tracking-tight overscroll-contain ${sizeClass}`}
       title="Click top/bottom half of a digit or scroll mouse wheel to tune"
     >
       {DIGIT_POWERS.map((power, idx) => {
@@ -62,6 +92,7 @@ const InteractiveFrequencyDigits: React.FC<DigitRowProps> = ({
             <span
               role="spinbutton"
               tabIndex={0}
+              data-digit-power={power}
               aria-label={`Tune ${power >= 1_000_000 ? `${power / 1_000_000} MHz` : power >= 1000 ? `${power / 1000} kHz` : `${power} Hz`} digit`}
               aria-valuenow={Number(ch)}
               onClick={(e) => {
@@ -72,10 +103,6 @@ const InteractiveFrequencyDigits: React.FC<DigitRowProps> = ({
               onContextMenu={(e) => {
                 e.preventDefault();
                 stepBy(power, -1);
-              }}
-              onWheel={(e) => {
-                e.preventDefault();
-                stepBy(power, e.deltaY < 0 ? 1 : -1);
               }}
               onKeyDown={(e) => {
                 if (e.key === 'ArrowUp') {

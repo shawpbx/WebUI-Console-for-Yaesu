@@ -181,6 +181,12 @@ export function buildSetPowerSwitch(on: boolean): string {
   return on ? 'PS1;' : 'PS0;';
 }
 
+export function buildSetSquelch(level: number, vfo: 0 | 1 = 0): string {
+  // Yaesu FTX-1 & FT-710: SQ P1 P2 P2 P2; (P1=0 Main, P2=000-100)
+  const clamped = Math.max(0, Math.min(100, Math.round(level)));
+  return `SQ${vfo}${padNumber(clamped, 3)};`;
+}
+
 export type RepeaterBandId = '10m' | '6m' | '2m' | '70cm';
 
 export function getRepeaterBandFromHz(
@@ -726,6 +732,13 @@ export function parseCatResponse(
       if (args.length >= 4 && args[0] === '0') {
         const v = parseInt(args.slice(1, 4), 10);
         if (!Number.isNaN(v)) return { rfGain: v };
+      }
+      return null;
+    }
+    case 'SQ': {
+      if (args.length >= 4 && args[0] === '0') {
+        const v = parseInt(args.slice(1, 4), 10);
+        if (!Number.isNaN(v)) return { squelch: Math.max(0, Math.min(100, v)) };
       }
       return null;
     }

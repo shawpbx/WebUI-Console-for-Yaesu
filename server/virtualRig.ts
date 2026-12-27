@@ -51,6 +51,7 @@ export class VirtualYaesuRig extends EventEmitter {
   private savedModeA: RadioModeCode = '2';
   private afGain = 148;
   private rfGain = 255;
+  private squelch = 0;
   private micGain = 45;
   private tuneTimer: ReturnType<typeof setTimeout> | null = null;
   private sMeterPhase = 0;
@@ -727,6 +728,13 @@ export class VirtualYaesuRig extends EventEmitter {
         else if (args.length >= 4) {
           this.rfGain = Math.max(0, Math.min(255, parseInt(args.slice(1, 4), 10) || 0));
           if (this.aiEnabled) respond(`RG0${padNumber(this.rfGain, 3)};`);
+        }
+        break;
+      case 'SQ':
+        if (args.length === 1) respond(`SQ0${padNumber(this.squelch, 3)};`);
+        else if (args.length >= 4) {
+          this.squelch = Math.max(0, Math.min(100, parseInt(args.slice(1, 4), 10) || 0));
+          if (this.aiEnabled) respond(`SQ0${padNumber(this.squelch, 3)};`);
         }
         break;
       case 'MG':

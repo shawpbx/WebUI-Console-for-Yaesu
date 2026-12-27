@@ -345,7 +345,7 @@ export const AudioPttDeck: React.FC<AudioPttDeckProps> = ({
           </div>
         </div>
 
-        {/* Radio Internal Gains (CAT AG0 / RG0 / MG) */}
+        {/* Radio Internal Gains (CAT AG0 / RG0 / SQ0 / MG) */}
         <div className="pt-3 border-t border-[#1D2534] space-y-2.5">
           <div className="flex items-center gap-3">
             <span className="text-xs text-slate-400 w-16">Rig AF</span>
@@ -373,6 +373,27 @@ export const AudioPttDeck: React.FC<AudioPttDeckProps> = ({
             />
             <span className="text-xs font-mono tabular-nums text-slate-300 w-8 text-right">
               {state.rfGain}
+            </span>
+          </div>
+          <div className="flex items-center gap-3">
+            <button
+              type="button"
+              onClick={() => onAction('setSquelch', { value: 0 })}
+              title="Squelch level (SQ0). Click label to open squelch (0)"
+              className="text-xs text-slate-400 hover:text-sky-300 w-16 text-left transition-colors cursor-pointer"
+            >
+              Squelch
+            </button>
+            <input
+              type="range"
+              min={0}
+              max={100}
+              value={state.squelch}
+              onChange={(e) => onAction('setSquelch', { value: Number(e.target.value) })}
+              className="flex-1 rig-slider"
+            />
+            <span className="text-xs font-mono tabular-nums text-slate-300 w-8 text-right">
+              {state.squelch}
             </span>
           </div>
           <div className="flex items-center gap-3">

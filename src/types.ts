@@ -132,6 +132,7 @@ export interface RadioState {
   memoryScanProgress: { current: number; total: number } | null;
   afGain: number;
   rfGain: number;
+  squelch: number;
   micGain: number;
   rxAudioGain: number;
   txAudioGain: number;
