@@ -107,11 +107,13 @@ SupplementaryGroups=audio
 WorkingDirectory=${APP_DIR}
 EnvironmentFile=${APP_DIR}/.env
 Environment=NODE_ENV=production
+Environment=TMPDIR=/tmp
 ExecStart=${NODE_BIN} ${APP_DIR}/node_modules/.bin/tsx ${APP_DIR}/server.ts
 Restart=always
 RestartSec=3
 NoNewPrivileges=true
 ProtectSystem=strict
+PrivateTmp=true
 ReadWritePaths=${APP_DIR}/data
 
 [Install]
@@ -119,7 +121,7 @@ WantedBy=multi-user.target
 EOF
 
 mkdir -p "${APP_DIR}/data"
-chown -R "${RUN_USER}:${RUN_USER}" "${APP_DIR}/data"
+chown -R "${RUN_USER}:${RUN_GROUP}" "${APP_DIR}/data"
 
 systemctl daemon-reload
 systemctl enable "${SERVICE_NAME}.service"
