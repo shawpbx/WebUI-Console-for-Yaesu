@@ -19,6 +19,7 @@ import {
 } from './server/auth.ts';
 import { scanHardware } from './server/hardwareScanner.ts';
 import { RadioManager } from './server/radioManager.ts';
+import { checkUpdateStatus, runSelfUpdate } from './server/updater.ts';
 
 interface AuthedSocket {
   id: string;
@@ -129,6 +130,19 @@ async function startServer() {
     } catch {
       res.status(404).json({ error: 'install.sh not found' });
     }
+  });
+
+  app.get('/api/system/update/status', requireAuth, async (_req, res) => {
+    const status = await checkUpdateStatus();
+    res.json(status);
+  });
+
+  app.post('/api/system/update', requireAuth, async (_req, res) => {
+    const result = await runSelfUpdate(async () => {
+      radioManager.executeAction('setPtt', { active: false, mode: 'ptt' }, 'system');
+      radioManager.setAudioStreaming(false);
+    });
+    res.status(result.ok ? 200 : 400).json(result);
   });
 
   // --- Vite / Static Frontend ---

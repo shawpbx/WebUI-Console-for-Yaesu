@@ -6,7 +6,7 @@ const DATA_DIR = path.resolve(process.cwd(), 'data');
 const PROFILES_FILE = path.join(DATA_DIR, 'profiles.json');
 
 const SERIAL_PORT_REGEX =
-  /^(virtual|\/dev\/(serial\/by-id\/[A-Za-z0-9._:@+-]+|ttyUSB\d+|ttyACM\d+))$/;
+  /^(virtual|\/dev\/(serial\/by-id\/[A-Za-z0-9._:@+,=-]+|ttyUSB\d+|ttyACM\d+))$/;
 const ALSA_DEVICE_REGEX = /^(default|plughw:\d+(,\d+)?|hw:\d+(,\d+)?)$/;
 
 export const DEFAULT_PROFILES: RadioProfile[] = [
@@ -59,12 +59,16 @@ export function validateProfilePatch(
   if (patch.transport === 'serial' || patch.transport === 'virtual') {
     next.transport = patch.transport;
   }
-  if (typeof patch.enhancedPort === 'string' && SERIAL_PORT_REGEX.test(patch.enhancedPort.trim())) {
+  if (
+    typeof patch.enhancedPort === 'string' &&
+    !patch.enhancedPort.includes('..') &&
+    SERIAL_PORT_REGEX.test(patch.enhancedPort.trim())
+  ) {
     next.enhancedPort = patch.enhancedPort.trim();
   }
   if (typeof patch.standardPort === 'string') {
     const trimmed = patch.standardPort.trim();
-    if (trimmed === '' || SERIAL_PORT_REGEX.test(trimmed)) {
+    if (trimmed === '' || (!trimmed.includes('..') && SERIAL_PORT_REGEX.test(trimmed))) {
       next.standardPort = trimmed;
     }
   }

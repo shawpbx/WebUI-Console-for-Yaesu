@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import {
+  ArrowDownToLine,
   Check,
   Copy,
   Cpu,
@@ -11,8 +12,23 @@ import {
 } from 'lucide-react';
 import type { HardwareScanResult, RadioProfile } from '../types';
 
+export type SetupModalTab = 'profiles' | 'hardware' | 'pi-install' | 'update';
+
+interface UpdateStatus {
+  gitAvailable: boolean;
+  branch: string;
+  currentCommit: string;
+  commitMessage: string;
+  commitsBehind: number;
+  updateAvailable: boolean;
+  inProgress: boolean;
+  lastOutput: string;
+  error: string | null;
+}
+
 interface HardwareSetupModalProps {
   open: boolean;
+  initialTab?: SetupModalTab;
   token: string;
   profiles: RadioProfile[];
   activeProfileId: string;
@@ -23,6 +39,7 @@ interface HardwareSetupModalProps {
 
 export const HardwareSetupModal: React.FC<HardwareSetupModalProps> = ({
   open,
+  initialTab = 'profiles',
   token,
   profiles,
   activeProfileId,
@@ -30,7 +47,7 @@ export const HardwareSetupModal: React.FC<HardwareSetupModalProps> = ({
   onProfilesUpdated,
   onSelectProfile,
 }) => {
-  const [tab, setTab] = useState<'profiles' | 'hardware' | 'pi-install'>('profiles');
+  const [tab, setTab] = useState<SetupModalTab>(initialTab);
   const [editingId, setEditingId] = useState<string>(activeProfileId || profiles[0]?.id || '');
   const [draft, setDraft] = useState<RadioProfile | null>(null);
   const [scan, setScan] = useState<HardwareScanResult | null>(null);
@@ -39,6 +56,18 @@ export const HardwareSetupModal: React.FC<HardwareSetupModalProps> = ({
   const [message, setMessage] = useState<string | null>(null);
   const [installScript, setInstallScript] = useState<string>('');
   const [copiedScript, setCopiedScript] = useState(false);
+  const [updateStatus, setUpdateStatus] = useState<UpdateStatus | null>(null);
+  const [checkingUpdate, setCheckingUpdate] = useState(false);
+  const [applyingUpdate, setApplyingUpdate] = useState(false);
+  const [updateLog, setUpdateLog] = useState<string>('');
+  const [updateError, setUpdateError] = useState<string | null>(null);
+  const [restartingAfterUpdate, setRestartingAfterUpdate] = useState(false);
+
+  useEffect(() => {
+    if (open) {
+      setTab(initialTab);
+    }
+  }, [open, initialTab]);
 
   useEffect(() => {
     if (!open) return;
@@ -47,7 +76,7 @@ export const HardwareSetupModal: React.FC<HardwareSetupModalProps> = ({
       setEditingId(target.id);
       setDraft({ ...target });
     }
-  }, [open, editingId, profiles]);
+  }, [open, editingId]);
 
   const runHardwareScan = async () => {
     setScanning(true);
@@ -75,42 +104,110 @@ export const HardwareSetupModal: React.FC<HardwareSetupModalProps> = ({
     }
   };
 
+  const checkForUpdates = async () => {
+    setCheckingUpdate(true);
+    setUpdateError(null);
+    try {
+      const res = await fetch('/api/system/update/status', {
+        headers: { Authorization: `Bearer ${token}` },
+      });
+      if (res.ok) {
+        const data: UpdateStatus = await res.json();
+        setUpdateStatus(data);
+        if (data.lastOutput) setUpdateLog(data.lastOutput);
+        if (data.error) setUpdateError(data.error);
+      }
+    } catch {
+      setUpdateError('Could not reach server to check for updates.');
+    } finally {
+      setCheckingUpdate(false);
+    }
+  };
+
+  const applyUpdate = async () => {
+    setApplyingUpdate(true);
+    setUpdateError(null);
+    setUpdateLog('==> Starting git pull, npm install, and production build...\n');
+    try {
+      const res = await fetch('/api/system/update', {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${token}` },
+      });
+      const data = await res.json();
+      if (data.output) setUpdateLog(data.output);
+      if (!res.ok || !data.ok) {
+        setUpdateError(data.error || 'Update failed.');
+        setApplyingUpdate(false);
+        return;
+      }
+      if (data.restarting) {
+        setRestartingAfterUpdate(true);
+        // Wait for systemd to restart the service, then refresh browser cleanly
+        const pollRestart = setInterval(async () => {
+          try {
+            const ping = await fetch('/api/auth/status', { cache: 'no-store' });
+            if (ping.ok) {
+              clearInterval(pollRestart);
+              window.location.reload();
+            }
+          } catch {
+            // Still restarting
+          }
+        }, 1500);
+      }
+    } catch {
+      setUpdateError('Connection interrupted during update.');
+      setApplyingUpdate(false);
+    }
+  };
+
   useEffect(() => {
-    if (open && tab === 'hardware' && !scan) {
+    if (open) {
       runHardwareScan();
     }
+  }, [open]);
+
+  useEffect(() => {
     if (open && tab === 'pi-install') {
       fetchInstallScript();
+    }
+    if (open && tab === 'update') {
+      checkForUpdates();
     }
   }, [open, tab]);
 
   if (!open) return null;
 
-  const handleSave = async () => {
-    if (!draft) return;
+  const saveProfile = async (profileToSave: RadioProfile) => {
     setSaving(true);
     setMessage(null);
     try {
-      const res = await fetch(`/api/profiles/${encodeURIComponent(draft.id)}`, {
+      const res = await fetch(`/api/profiles/${encodeURIComponent(profileToSave.id)}`, {
         method: 'PUT',
         headers: {
           'Content-Type': 'application/json',
           Authorization: `Bearer ${token}`,
         },
-        body: JSON.stringify(draft),
+        body: JSON.stringify(profileToSave),
       });
       const data = await res.json();
       if (!res.ok) {
         setMessage(data.error || 'Could not save profile');
         return;
       }
+      setDraft(data.profile ?? profileToSave);
       onProfilesUpdated(data.profiles);
-      setMessage(`Saved ${draft.name}.`);
+      setMessage(`Saved ${profileToSave.name}.`);
     } catch {
       setMessage('Network error saving profile.');
     } finally {
       setSaving(false);
     }
+  };
+
+  const handleSave = async () => {
+    if (!draft) return;
+    await saveProfile(draft);
   };
 
   const downloadInstallScript = () => {
@@ -186,13 +283,24 @@ export const HardwareSetupModal: React.FC<HardwareSetupModalProps> = ({
           <button
             type="button"
             onClick={() => setTab('pi-install')}
-            className={`pb-3 border-b-2 transition-colors cursor-pointer ${
+            className={`pb-3 border-b-2 transition-colors whitespace-nowrap cursor-pointer ${
               tab === 'pi-install'
                 ? 'border-sky-400 text-sky-300'
                 : 'border-transparent text-slate-400 hover:text-slate-200'
             }`}
           >
             Raspberry Pi 4 Installer (install.sh)
+          </button>
+          <button
+            type="button"
+            onClick={() => setTab('update')}
+            className={`pb-3 border-b-2 transition-colors whitespace-nowrap cursor-pointer ${
+              tab === 'update'
+                ? 'border-sky-400 text-sky-300'
+                : 'border-transparent text-slate-400 hover:text-slate-200'
+            }`}
+          >
+            System Update
           </button>
         </div>
 
@@ -450,26 +558,85 @@ export const HardwareSetupModal: React.FC<HardwareSetupModalProps> = ({
                         </div>
                         <button
                           type="button"
-                          onClick={() => {
+                          onClick={async () => {
                             if (draft) {
-                              setDraft({
+                              const next: RadioProfile = {
                                 ...draft,
                                 transport: 'serial',
                                 enhancedPort: pair.enhancedPort,
                                 standardPort: pair.standardPort,
-                              });
+                              };
+                              setDraft(next);
+                              await saveProfile(next);
                               setTab('profiles');
                             }
                           }}
                           className="px-3 py-1.5 text-xs font-semibold rounded bg-sky-500/20 border border-sky-400 text-sky-300 hover:bg-sky-500/30 cursor-pointer"
                         >
-                          Bind to {draft?.model || 'Profile'}
+                          Bind &amp; Save to {draft?.model || 'Profile'}
                         </button>
                       </div>
                     ))}
                   </div>
                 )}
               </div>
+
+              {/* All Individual Serial Ports */}
+              {scan && scan.serialPorts.length > 0 && (
+                <div className="space-y-2">
+                  <h3 className="text-xs font-semibold text-slate-200">
+                    All Detected Serial Ports (/dev/serial/by-id)
+                  </h3>
+                  <div className="space-y-1.5">
+                    {scan.serialPorts.map((port) => (
+                      <div
+                        key={port.path}
+                        className="bg-[#0B0F17] border border-[#1E2838] rounded px-3 py-2 flex flex-wrap items-center justify-between gap-2 text-xs font-mono"
+                      >
+                        <div className="min-w-0">
+                          <div className="text-slate-200 truncate">{port.path}</div>
+                          <div className="text-[11px] text-slate-500">
+                            Target: {port.realPath} · Role: {port.interfaceRole}
+                          </div>
+                        </div>
+                        <div className="flex items-center gap-1.5 shrink-0">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              if (draft) {
+                                setDraft({
+                                  ...draft,
+                                  transport: 'serial',
+                                  enhancedPort: port.path,
+                                });
+                                setTab('profiles');
+                              }
+                            }}
+                            className="px-2 py-1 text-[11px] font-semibold rounded bg-[#161C27] hover:bg-sky-500/20 border border-[#263247] hover:border-sky-400 text-sky-300 cursor-pointer"
+                          >
+                            Set Enhanced
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              if (draft) {
+                                setDraft({
+                                  ...draft,
+                                  standardPort: port.path,
+                                });
+                                setTab('profiles');
+                              }
+                            }}
+                            className="px-2 py-1 text-[11px] font-semibold rounded bg-[#161C27] hover:bg-amber-500/20 border border-[#263247] hover:border-amber-400 text-amber-300 cursor-pointer"
+                          >
+                            Set Standard
+                          </button>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
 
               {/* ALSA Audio CODECs */}
               <div className="space-y-2">
@@ -490,23 +657,27 @@ export const HardwareSetupModal: React.FC<HardwareSetupModalProps> = ({
                       >
                         <div className="text-xs font-mono min-w-0">
                           <div className="text-slate-200 truncate">{dev.name}</div>
-                          <div className="text-slate-400">{dev.id} · Capture/Playback</div>
+                          <div className="text-slate-400">
+                            {dev.id} · {dev.isUsbAudioCodec ? 'USB Audio CODEC' : 'Capture/Playback'}
+                          </div>
                         </div>
                         <button
                           type="button"
-                          onClick={() => {
+                          onClick={async () => {
                             if (draft) {
-                              setDraft({
+                              const next: RadioProfile = {
                                 ...draft,
                                 alsaCaptureDevice: dev.id,
                                 alsaPlaybackDevice: dev.id,
-                              });
+                              };
+                              setDraft(next);
+                              await saveProfile(next);
                               setTab('profiles');
                             }
                           }}
                           className="px-2.5 py-1 text-xs font-semibold rounded bg-amber-500/20 border border-amber-400 text-amber-300 shrink-0 cursor-pointer"
                         >
-                          Use CODEC
+                          Use &amp; Save
                         </button>
                       </div>
                     ))}
@@ -549,6 +720,79 @@ export const HardwareSetupModal: React.FC<HardwareSetupModalProps> = ({
               <pre className="p-4 bg-[#080B10] border border-[#1D2636] rounded text-[11px] font-mono text-slate-300 overflow-x-auto max-h-96 leading-relaxed">
                 {installScript || 'Loading install.sh...'}
               </pre>
+            </div>
+          )}
+
+          {tab === 'update' && (
+            <div className="space-y-4">
+              <div className="bg-[#0B0F17] border border-[#1E2838] rounded p-4 flex flex-wrap items-center justify-between gap-4">
+                <div className="space-y-1 text-xs font-mono">
+                  <div className="text-slate-200 font-semibold">
+                    {updateStatus?.gitAvailable
+                      ? `Branch ${updateStatus.branch} · Commit ${updateStatus.currentCommit}`
+                      : 'Git Repository Status'}
+                  </div>
+                  <div className="text-slate-400">
+                    {updateStatus?.commitMessage || 'Checking installed revision...'}
+                  </div>
+                  {updateStatus?.gitAvailable && (
+                    <div
+                      className={
+                        updateStatus.updateAvailable ? 'text-amber-300 font-semibold' : 'text-emerald-400'
+                      }
+                    >
+                      {updateStatus.updateAvailable
+                        ? `${updateStatus.commitsBehind} new commit(s) available on origin`
+                        : 'Up to date with origin'}
+                    </div>
+                  )}
+                </div>
+
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={checkForUpdates}
+                    disabled={checkingUpdate || applyingUpdate}
+                    className="flex items-center gap-1.5 px-3 py-2 text-xs font-semibold rounded bg-[#161C27] hover:bg-[#1E2736] border border-[#263247] text-slate-200 disabled:opacity-50 cursor-pointer"
+                  >
+                    <RefreshCw className={`w-3.5 h-3.5 ${checkingUpdate ? 'animate-spin' : ''}`} />
+                    Check for Updates
+                  </button>
+                  <button
+                    type="button"
+                    onClick={applyUpdate}
+                    disabled={applyingUpdate || restartingAfterUpdate || !updateStatus?.gitAvailable}
+                    className="flex items-center gap-1.5 px-4 py-2 text-xs font-semibold rounded bg-sky-500 hover:bg-sky-400 disabled:opacity-40 text-slate-950 cursor-pointer"
+                  >
+                    <ArrowDownToLine className="w-3.5 h-3.5" />
+                    {restartingAfterUpdate
+                      ? 'Restarting Service...'
+                      : applyingUpdate
+                        ? 'Updating & Building...'
+                        : 'Pull & Install Update'}
+                  </button>
+                </div>
+              </div>
+
+              {updateError && (
+                <div className="text-xs text-rose-300 bg-rose-950/50 border border-rose-800/70 rounded px-3.5 py-2.5">
+                  {updateError}
+                </div>
+              )}
+
+              {restartingAfterUpdate && (
+                <div className="text-xs text-emerald-300 bg-emerald-950/40 border border-emerald-800/60 rounded px-3.5 py-2.5">
+                  Update installed successfully. Waiting for systemd to restart yaesu-webui and reload this page...
+                </div>
+              )}
+
+              <div className="space-y-1.5">
+                <div className="text-xs font-semibold text-slate-300">Update Output Log</div>
+                <pre className="p-4 bg-[#080B10] border border-[#1D2636] rounded text-[11px] font-mono text-slate-300 overflow-x-auto max-h-72 min-h-[120px] leading-relaxed">
+                  {updateLog ||
+                    'Click "Pull & Install Update" to run git pull --ff-only, npm install, npm run build, and automatically restart yaesu-webui.service.'}
+                </pre>
+              </div>
             </div>
           )}
         </div>

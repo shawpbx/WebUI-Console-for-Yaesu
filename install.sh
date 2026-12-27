@@ -114,7 +114,7 @@ RestartSec=3
 NoNewPrivileges=true
 ProtectSystem=strict
 PrivateTmp=true
-ReadWritePaths=${APP_DIR}/data
+ReadWritePaths=${APP_DIR}
 
 [Install]
 WantedBy=multi-user.target

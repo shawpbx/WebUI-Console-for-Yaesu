@@ -1,8 +1,8 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { LogOut, Settings, Wifi, WifiOff } from 'lucide-react';
+import { ArrowDownToLine, LogOut, Settings, Wifi, WifiOff } from 'lucide-react';
 import { AudioPttDeck } from './components/AudioPttDeck';
 import { DspControlDeck } from './components/DspControlDeck';
-import { HardwareSetupModal } from './components/HardwareSetupModal';
+import { HardwareSetupModal, type SetupModalTab } from './components/HardwareSetupModal';
 import { LoginScreen } from './components/LoginScreen';
 import { MeterPanel } from './components/MeterPanel';
 import { VfoDisplay } from './components/VfoDisplay';
@@ -21,6 +21,7 @@ export default function App() {
   const [state, setState] = useState<RadioState | null>(null);
   const [catLog, setCatLog] = useState<CatLogEntry[]>([]);
   const [setupOpen, setSetupOpen] = useState(false);
+  const [setupTab, setSetupTab] = useState<SetupModalTab>('profiles');
 
   const [audioEnabled, setAudioEnabled] = useState(false);
   const [micArmed, setMicArmed] = useState(false);
@@ -285,10 +286,24 @@ export default function App() {
           })}
           <button
             type="button"
-            onClick={() => setSetupOpen(true)}
+            onClick={() => {
+              setSetupTab('hardware');
+              setSetupOpen(true);
+            }}
             className="whitespace-nowrap shrink-0 text-slate-400 hover:text-slate-100 transition-colors cursor-pointer"
           >
             Hardware &amp; Pi Setup
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              setSetupTab('update');
+              setSetupOpen(true);
+            }}
+            className="whitespace-nowrap shrink-0 text-slate-400 hover:text-sky-300 transition-colors cursor-pointer flex items-center gap-1"
+          >
+            <ArrowDownToLine className="w-3.5 h-3.5" />
+            Update
           </button>
           <button
             type="button"
@@ -304,7 +319,10 @@ export default function App() {
         <div className="shrink-0">
           <button
             type="button"
-            onClick={() => setSetupOpen(true)}
+            onClick={() => {
+              setSetupTab('profiles');
+              setSetupOpen(true);
+            }}
             className="flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-semibold rounded bg-[#161E2B] hover:bg-[#1F2A3C] border border-[#2B374C] text-slate-100 whitespace-nowrap shrink-0 cursor-pointer"
           >
             <Settings className="w-3.5 h-3.5 text-sky-400" />
@@ -393,6 +411,7 @@ export default function App() {
 
       <HardwareSetupModal
         open={setupOpen}
+        initialTab={setupTab}
         token={token}
         profiles={profiles}
         activeProfileId={state?.profileId || ''}

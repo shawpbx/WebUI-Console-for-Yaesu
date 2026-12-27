@@ -44,8 +44,7 @@ async function scanSerialById(): Promise<{
       const lower = entry.toLowerCase();
       const isSiliconLabs =
         lower.includes('silicon_labs') ||
-        lower.includes('cp210') ||
-        lower.includes('yaesu');
+        lower.includes('cp210');
 
       serialPorts.push({
         path: fullPath,
@@ -60,12 +59,12 @@ async function scanSerialById(): Promise<{
     // /dev/serial/by-id may not exist on systems without USB serial bridges plugged in
   }
 
-  // Fallback check for /dev/ttyUSB* if by-id was empty
+  // Fallback check for /dev/ttyUSB* and /dev/ttyACM* if by-id was empty
   if (serialPorts.length === 0) {
     try {
       const devEntries = await fs.readdir('/dev');
       for (const dev of devEntries) {
-        if (/^ttyUSB\d+$/.test(dev)) {
+        if (/^tty(USB|ACM)\d+$/.test(dev)) {
           const fullPath = `/dev/${dev}`;
           serialPorts.push({
             path: fullPath,
@@ -128,6 +127,7 @@ function parseAlsaListOutput(
     const lower = fullName.toLowerCase();
     const isUsbAudioCodec =
       lower.includes('usb audio') ||
+      lower.includes('c-media') ||
       lower.includes('codec') ||
       lower.includes('pcm290') ||
       lower.includes('yaesu');
