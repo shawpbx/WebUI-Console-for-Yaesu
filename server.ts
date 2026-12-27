@@ -199,6 +199,10 @@ async function startServer() {
     broadcastJson({ type: 'cat-log', entry });
   });
 
+  radioManager.on('memories', (memories) => {
+    broadcastJson({ type: 'memories', memories });
+  });
+
   radioManager.on('watchdog', (info) => {
     broadcastJson({ type: 'watchdog', info });
   });
@@ -259,6 +263,7 @@ async function startServer() {
               state: radioManager.getState(),
               profiles: radioManager.getProfiles(),
               catLog: radioManager.getCatLog(),
+              memories: radioManager.getMemoryChannels(),
             })
           );
         } else {

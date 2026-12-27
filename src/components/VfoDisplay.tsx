@@ -1,10 +1,25 @@
 import React, { useState } from 'react';
-import { ArrowLeftRight, Copy, GitFork } from 'lucide-react';
-import { BAND_BUTTONS, MODE_NAME_MAP, type RadioState } from '../types';
+import {
+  ArrowLeftRight,
+  Bookmark,
+  ChevronLeft,
+  ChevronRight,
+  Copy,
+  GitFork,
+} from 'lucide-react';
+import {
+  BAND_BUTTONS,
+  CTCSS_TONES,
+  DCS_CODES,
+  MODE_NAME_MAP,
+  type RadioState,
+} from '../types';
 
 interface VfoDisplayProps {
   state: RadioState;
+  memoryCount: number;
   onAction: (action: string, payload?: Record<string, unknown>) => void;
+  onOpenMemories: () => void;
 }
 
 const DIGIT_POWERS = [100_000_000, 10_000_000, 1_000_000, 100_000, 10_000, 1_000, 100, 10, 1];
@@ -92,7 +107,12 @@ const InteractiveFrequencyDigits: React.FC<DigitRowProps> = ({
   );
 };
 
-export const VfoDisplay: React.FC<VfoDisplayProps> = ({ state, onAction }) => {
+export const VfoDisplay: React.FC<VfoDisplayProps> = ({
+  state,
+  memoryCount,
+  onAction,
+  onOpenMemories,
+}) => {
   const [directInputOpen, setDirectInputOpen] = useState<'A' | 'B' | null>(null);
   const [directMhz, setDirectMhz] = useState('');
   const maxHz = state.model === 'FTX-1' ? 470_000_000 : 75_000_000;
@@ -115,6 +135,20 @@ export const VfoDisplay: React.FC<VfoDisplayProps> = ({ state, onAction }) => {
   };
 
   const visibleBands = BAND_BUTTONS.filter((b) => !b.ftx1Only || state.model === 'FTX-1');
+  const shiftSummary =
+    state.repeaterShift === 'plus'
+      ? `+${(state.repeaterOffsetKHz / 1000).toFixed(2)} MHz`
+      : state.repeaterShift === 'minus'
+        ? `-${(state.repeaterOffsetKHz / 1000).toFixed(2)} MHz`
+        : null;
+  const toneSummary =
+    state.toneMode === 'enc'
+      ? `ENC ${CTCSS_TONES[state.ctcssIndex] ?? '88.5'} Hz`
+      : state.toneMode === 'tsq'
+        ? `TSQ ${CTCSS_TONES[state.ctcssIndex] ?? '88.5'} Hz`
+        : state.toneMode === 'dcs'
+          ? `DCS ${DCS_CODES[state.dcsIndex] ?? '023'}`
+          : null;
 
   return (
     <section className="bg-[#11161F] border border-[#232C3D] rounded-lg p-5">
@@ -122,13 +156,33 @@ export const VfoDisplay: React.FC<VfoDisplayProps> = ({ state, onAction }) => {
       <div className="grid grid-cols-1 xl:grid-cols-12 gap-5 items-stretch">
         {/* VFO-A (MAIN) */}
         <div className="xl:col-span-7 bg-[#0B0F17] border border-[#1E2838] rounded p-4 flex flex-col justify-between">
-          <div className="flex items-center justify-between gap-3 mb-2">
-            <div className="flex items-center gap-2.5 text-xs font-mono">
-              <span className="font-semibold text-sky-400">VFO-A · MAIN</span>
+          <div className="flex flex-wrap items-center justify-between gap-3 mb-2">
+            <div className="flex flex-wrap items-center gap-2 text-xs font-mono">
+              <span
+                className={`font-semibold ${
+                  state.vfoMemoryMode === 'memory' ? 'text-amber-300' : 'text-sky-400'
+                }`}
+              >
+                {state.vfoMemoryMode === 'memory'
+                  ? `MEM CH ${String(state.memoryChannel).padStart(2, '0')}`
+                  : 'VFO-A · MAIN'}
+              </span>
               <span className="text-slate-600">/</span>
               <span className="text-slate-300 font-medium">{MODE_NAME_MAP[state.modeA]}</span>
               <span className="text-slate-600">/</span>
               <span className="text-slate-400">BW {state.filterWidthLabel}</span>
+              {shiftSummary && (
+                <>
+                  <span className="text-slate-600">/</span>
+                  <span className="text-amber-300 font-semibold">RPT {shiftSummary}</span>
+                </>
+              )}
+              {toneSummary && (
+                <>
+                  <span className="text-slate-600">/</span>
+                  <span className="text-emerald-400 font-semibold">{toneSummary}</span>
+                </>
+              )}
             </div>
             <div className="flex items-center gap-3 text-xs font-mono">
               <span className={state.txActive && !state.txOnSub ? 'text-rose-400 font-semibold' : 'text-emerald-400'}>
@@ -279,19 +333,62 @@ export const VfoDisplay: React.FC<VfoDisplayProps> = ({ state, onAction }) => {
         </form>
       )}
 
-      {/* Band Selector Strip */}
-      <div className="mt-4 pt-3.5 border-t border-[#1D2534] flex flex-wrap items-center gap-1.5">
-        <span className="text-xs font-medium text-slate-400 mr-2">Band</span>
-        {visibleBands.map((band) => (
+      {/* Band Selector & Memory Access Strip */}
+      <div className="mt-4 pt-3.5 border-t border-[#1D2534] flex flex-wrap items-center justify-between gap-3">
+        <div className="flex flex-wrap items-center gap-1.5">
+          <span className="text-xs font-medium text-slate-400 mr-1.5">Band</span>
+          {visibleBands.map((band) => (
+            <button
+              key={band.code}
+              type="button"
+              onClick={() => onAction('selectBand', { code: band.code })}
+              className="px-2.5 py-1.5 text-xs font-mono font-medium rounded bg-[#161C27] hover:bg-[#202A3A] border border-[#242E40] text-slate-200 transition-colors whitespace-nowrap cursor-pointer"
+            >
+              {band.label}
+            </button>
+          ))}
+        </div>
+
+        <div className="flex items-center gap-1.5">
           <button
-            key={band.code}
             type="button"
-            onClick={() => onAction('selectBand', { code: band.code })}
-            className="px-2.5 py-1.5 text-xs font-mono font-medium rounded bg-[#161C27] hover:bg-[#202A3A] border border-[#242E40] text-slate-200 transition-colors whitespace-nowrap cursor-pointer"
+            onClick={() => onAction('toggleVfoMemory')}
+            className={`px-3 py-1.5 text-xs font-mono font-semibold rounded border transition-colors whitespace-nowrap cursor-pointer ${
+              state.vfoMemoryMode === 'memory'
+                ? 'bg-amber-500/20 border-amber-400 text-amber-300'
+                : 'bg-[#161C27] hover:bg-[#202A3A] border-[#263247] text-slate-200'
+            }`}
+            title="Toggle VFO / Memory mode (VM;)"
           >
-            {band.label}
+            {state.vfoMemoryMode === 'memory'
+              ? `V/M · CH ${String(state.memoryChannel).padStart(2, '0')}`
+              : 'V/M · VFO'}
           </button>
-        ))}
+          <button
+            type="button"
+            onClick={() => onAction('stepMemory', { direction: 'down' })}
+            title="Previous memory channel (CH1;)"
+            className="p-1.5 rounded bg-[#161C27] hover:bg-[#202A3A] border border-[#263247] text-slate-300 hover:text-white transition-colors cursor-pointer"
+          >
+            <ChevronLeft className="w-3.5 h-3.5" />
+          </button>
+          <button
+            type="button"
+            onClick={() => onAction('stepMemory', { direction: 'up' })}
+            title="Next memory channel (CH0;)"
+            className="p-1.5 rounded bg-[#161C27] hover:bg-[#202A3A] border border-[#263247] text-slate-300 hover:text-white transition-colors cursor-pointer"
+          >
+            <ChevronRight className="w-3.5 h-3.5" />
+          </button>
+          <button
+            type="button"
+            onClick={onOpenMemories}
+            className="flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded bg-[#161E2B] hover:bg-[#1F2A3C] border border-[#2B374C] text-sky-300 transition-colors whitespace-nowrap cursor-pointer"
+          >
+            <Bookmark className="w-3.5 h-3.5" />
+            Memories{memoryCount > 0 ? ` (${memoryCount})` : ''}
+          </button>
+        </div>
       </div>
     </section>
   );

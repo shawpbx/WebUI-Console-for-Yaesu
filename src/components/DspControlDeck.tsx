@@ -1,10 +1,15 @@
-import React from 'react';
-import { Radio, SlidersHorizontal, Zap } from 'lucide-react';
+import React, { useEffect, useState } from 'react';
+import { Radio, Repeat, SlidersHorizontal, Zap } from 'lucide-react';
 import {
+  CTCSS_TONES,
   CW_DATA_FILTER_STEPS,
+  DCS_CODES,
   MODE_OPTIONS,
   SSB_FILTER_STEPS,
+  getRepeaterBandInfo,
   type RadioState,
+  type RepeaterShift,
+  type ToneMode,
 } from '../types';
 
 interface DspControlDeckProps {
@@ -13,10 +18,46 @@ interface DspControlDeckProps {
 }
 
 export const DspControlDeck: React.FC<DspControlDeckProps> = ({ state, onAction }) => {
+  const [customOffsetInput, setCustomOffsetInput] = useState(String(state.repeaterOffsetKHz));
   const visibleModes = MODE_OPTIONS.filter((m) => !m.ftx1Only || state.model === 'FTX-1');
   const isSsb = state.modeA === '1' || state.modeA === '2';
   const filterSteps = isSsb ? SSB_FILTER_STEPS : CW_DATA_FILTER_STEPS;
   const fixedFilterMode = ['4', '5', 'A', 'B', 'D', 'F', 'H', 'I'].includes(state.modeA);
+  const isFmFamily = ['4', 'A', 'B', 'F', 'H', 'I'].includes(state.modeA);
+  const repeaterBand = getRepeaterBandInfo(state.vfoAHz);
+
+  useEffect(() => {
+    setCustomOffsetInput(String(state.repeaterOffsetKHz));
+  }, [state.repeaterOffsetKHz]);
+
+  const txRepeaterHz =
+    state.repeaterShift === 'plus'
+      ? state.vfoAHz + state.repeaterOffsetKHz * 1000
+      : state.repeaterShift === 'minus'
+        ? state.vfoAHz - state.repeaterOffsetKHz * 1000
+        : state.vfoAHz;
+
+  const toneModeOptions: Array<{ id: ToneMode; label: string }> =
+    state.model === 'FTX-1'
+      ? [
+          { id: 'off', label: 'OFF' },
+          { id: 'enc', label: 'CTCSS Enc' },
+          { id: 'tsq', label: 'CTCSS TSQ' },
+          { id: 'dcs', label: 'DCS' },
+        ]
+      : [
+          { id: 'off', label: 'OFF' },
+          { id: 'enc', label: 'CTCSS Enc' },
+          { id: 'tsq', label: 'CTCSS TSQ' },
+        ];
+
+  const handleApplyCustomOffset = (e: React.FormEvent) => {
+    e.preventDefault();
+    const val = parseFloat(customOffsetInput);
+    if (!Number.isNaN(val) && val >= 0) {
+      onAction('setRepeaterOffset', { offsetKHz: Math.round(val) });
+    }
+  };
 
   const agcLabels = ['OFF', 'FAST', 'MID', 'SLOW', 'AUTO'];
   const attOptions =
@@ -187,6 +228,200 @@ export const DspControlDeck: React.FC<DspControlDeckProps> = ({ state, onAction 
               <Zap className={`w-3.5 h-3.5 ${state.atuState === 'tuning' ? 'animate-pulse' : ''}`} />
               {state.atuState === 'tuning' ? 'Stop Tune' : 'ATU Tune'}
             </button>
+          </div>
+        </div>
+      </div>
+
+      {/* VHF / UHF / 10m / 6m Repeater Shift, Offset & CTCSS/DCS Tone Squelch */}
+      <div className="pt-4 border-t border-[#1D2534] space-y-4">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-2">
+            <Repeat className="w-3.5 h-3.5 text-sky-400" />
+            <h3 className="text-xs font-semibold text-slate-300">
+              FM Repeater Shift &amp; CTCSS / DCS Tone Squelch
+            </h3>
+          </div>
+          <div className="flex flex-wrap items-center gap-2 text-xs font-mono">
+            {repeaterBand ? (
+              <span className="text-slate-400">
+                {repeaterBand.label} · Std {repeaterBand.defaultOffsetKHz} kHz
+              </span>
+            ) : (
+              <span className="text-slate-500">
+                Repeater offsets apply on 10m, 6m{state.model === 'FTX-1' ? ', 2m, 70cm' : ''}
+              </span>
+            )}
+            {!isFmFamily && (
+              <button
+                type="button"
+                onClick={() => onAction('setMode', { vfo: 0, mode: '4' })}
+                className="px-2 py-0.5 text-[11px] font-mono rounded bg-[#161C27] hover:bg-[#1E2736] border border-[#242E40] text-sky-300 cursor-pointer"
+              >
+                Switch to FM
+              </button>
+            )}
+          </div>
+        </div>
+
+        <div className="grid grid-cols-1 md:grid-cols-12 gap-5">
+          {/* Repeater Shift & Offset */}
+          <div className="md:col-span-6 space-y-2.5">
+            <div className="flex items-center justify-between text-xs">
+              <span className="text-slate-400 font-medium">Repeater Shift (OS;)</span>
+              <span className="font-mono tabular-nums text-amber-300">
+                {state.repeaterShift === 'simplex'
+                  ? 'Simplex'
+                  : `TX ${(txRepeaterHz / 1_000_000).toFixed(4)} MHz (${
+                      state.repeaterShift === 'plus' ? '+' : '-'
+                    }${state.repeaterOffsetKHz} kHz)`}
+              </span>
+            </div>
+
+            <div className="grid grid-cols-3 gap-1.5">
+              {(
+                [
+                  { id: 'simplex', label: 'Simplex' },
+                  { id: 'minus', label: 'Minus (-)' },
+                  { id: 'plus', label: 'Plus (+)' },
+                ] as Array<{ id: RepeaterShift; label: string }>
+              ).map((opt) => {
+                const active = state.repeaterShift === opt.id;
+                return (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    onClick={() =>
+                      onAction('setRepeaterShift', {
+                        shift: opt.id,
+                        ...(opt.id !== 'simplex' && repeaterBand
+                          ? { offsetKHz: repeaterBand.defaultOffsetKHz }
+                          : {}),
+                      })
+                    }
+                    className={`py-1.5 px-2 text-xs font-mono font-semibold rounded border transition-colors whitespace-nowrap cursor-pointer ${
+                      active
+                        ? opt.id === 'simplex'
+                          ? 'bg-sky-500/20 border-sky-400 text-sky-300'
+                          : 'bg-amber-500/20 border-amber-400 text-amber-300'
+                        : 'bg-[#161C27] hover:bg-[#1E2736] border-[#242E40] text-slate-300'
+                    }`}
+                  >
+                    {opt.label}
+                  </button>
+                );
+              })}
+            </div>
+
+            <form onSubmit={handleApplyCustomOffset} className="flex items-center gap-2">
+              <span className="text-xs text-slate-400 whitespace-nowrap">Offset (kHz)</span>
+              <input
+                type="number"
+                min={0}
+                max={repeaterBand?.maxOffsetKHz ?? 10000}
+                step={repeaterBand?.stepKHz ?? 10}
+                disabled={!repeaterBand}
+                value={customOffsetInput}
+                onChange={(e) => setCustomOffsetInput(e.target.value)}
+                className="w-24 px-2 py-1 text-xs font-mono tabular-nums bg-[#0A0D12] border border-[#263247] rounded text-slate-100 focus:outline-none focus:border-sky-400 disabled:opacity-40"
+              />
+              <button
+                type="submit"
+                disabled={!repeaterBand}
+                className="px-2.5 py-1 text-[11px] font-mono font-semibold rounded bg-[#161C27] hover:bg-[#1E2736] border border-[#242E40] text-slate-200 whitespace-nowrap cursor-pointer disabled:opacity-40"
+              >
+                Set
+              </button>
+              {repeaterBand && (
+                <button
+                  type="button"
+                  onClick={() =>
+                    onAction('setRepeaterOffset', { offsetKHz: repeaterBand.defaultOffsetKHz })
+                  }
+                  className="px-2 py-1 text-[11px] font-mono rounded bg-[#161C27] hover:bg-[#1E2736] border border-[#242E40] text-sky-300 whitespace-nowrap cursor-pointer"
+                  title={`Apply standard ${repeaterBand.label} offset`}
+                >
+                  Std {repeaterBand.defaultOffsetKHz}k
+                </button>
+              )}
+            </form>
+          </div>
+
+          {/* CTCSS / DCS Tone Squelch */}
+          <div className="md:col-span-6 space-y-2.5">
+            <div className="flex items-center justify-between text-xs">
+              <span className="text-slate-400 font-medium">Tone Squelch (CT; / CN;)</span>
+              <span className="font-mono tabular-nums text-emerald-400">
+                {state.toneMode === 'off'
+                  ? 'Tone OFF'
+                  : state.toneMode === 'dcs'
+                    ? `DCS D${DCS_CODES[state.dcsIndex] ?? '023'}`
+                    : `${state.toneMode === 'tsq' ? 'TSQ' : 'ENC'} ${
+                        CTCSS_TONES[state.ctcssIndex] ?? '88.5'
+                      } Hz`}
+              </span>
+            </div>
+
+            <div
+              className={`grid gap-1.5 ${
+                toneModeOptions.length === 4 ? 'grid-cols-4' : 'grid-cols-3'
+              }`}
+            >
+              {toneModeOptions.map((opt) => {
+                const active = state.toneMode === opt.id;
+                return (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    onClick={() => onAction('setToneMode', { mode: opt.id })}
+                    className={`py-1.5 px-1.5 text-[11px] font-mono font-semibold rounded border transition-colors whitespace-nowrap cursor-pointer ${
+                      active
+                        ? opt.id === 'off'
+                          ? 'bg-sky-500/20 border-sky-400 text-sky-300'
+                          : 'bg-emerald-500/20 border-emerald-400 text-emerald-300'
+                        : 'bg-[#161C27] hover:bg-[#1E2736] border-[#242E40] text-slate-300'
+                    }`}
+                  >
+                    {opt.label}
+                  </button>
+                );
+              })}
+            </div>
+
+            <div className={`grid gap-2 ${state.model === 'FTX-1' ? 'grid-cols-2' : 'grid-cols-1'}`}>
+              <label className="flex items-center gap-2 text-xs">
+                <span className="text-slate-400 whitespace-nowrap">CTCSS</span>
+                <select
+                  aria-label="CTCSS Tone Frequency"
+                  value={state.ctcssIndex}
+                  onChange={(e) => onAction('setCtcssIndex', { index: Number(e.target.value) })}
+                  className="flex-1 min-w-0 px-2 py-1 text-xs font-mono tabular-nums bg-[#0A0D12] border border-[#263247] rounded text-slate-100 focus:outline-none focus:border-sky-400 cursor-pointer"
+                >
+                  {CTCSS_TONES.map((hz, idx) => (
+                    <option key={hz} value={idx}>
+                      {hz} Hz ({String(idx).padStart(2, '0')})
+                    </option>
+                  ))}
+                </select>
+              </label>
+
+              {state.model === 'FTX-1' && (
+                <label className="flex items-center gap-2 text-xs">
+                  <span className="text-slate-400 whitespace-nowrap">DCS</span>
+                  <select
+                    aria-label="DCS Code"
+                    value={state.dcsIndex}
+                    onChange={(e) => onAction('setDcsIndex', { index: Number(e.target.value) })}
+                    className="flex-1 min-w-0 px-2 py-1 text-xs font-mono tabular-nums bg-[#0A0D12] border border-[#263247] rounded text-slate-100 focus:outline-none focus:border-sky-400 cursor-pointer"
+                  >
+                    {DCS_CODES.map((code, idx) => (
+                      <option key={code} value={idx}>
+                        D{code} ({String(idx).padStart(3, '0')})
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              )}
+            </div>
           </div>
         </div>
       </div>

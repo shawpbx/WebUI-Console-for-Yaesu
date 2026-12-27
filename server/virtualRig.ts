@@ -1,6 +1,6 @@
 import { EventEmitter } from 'node:events';
 import { BAND_SELECT_MAP, padNumber } from './catProtocol.ts';
-import type { RadioModeCode, RadioProfile } from './types.ts';
+import type { MemoryChannel, RadioModeCode, RadioProfile, RepeaterShift, ToneMode } from './types.ts';
 
 /**
  * Protocol-accurate Yaesu CAT Virtual Bench Transceiver for FT-710 and FTX-1.
@@ -34,6 +34,21 @@ export class VirtualYaesuRig extends EventEmitter {
   private agc: 0 | 1 | 2 | 3 | 4 = 4;
   private atuState: 0 | 1 | 2 | 3 = 1;
   private antennaPort: 1 | 2 = 1;
+  private repeaterShift: RepeaterShift = 'simplex';
+  private repeaterOffsetsKHz: Record<'10m' | '6m' | '2m' | '70cm', number> = {
+    '10m': 100,
+    '6m': 500,
+    '2m': 600,
+    '70cm': 5000,
+  };
+  private toneMode: ToneMode = 'off';
+  private ctcssIndex = 8; // 88.5 Hz
+  private dcsIndex = 0; // 023
+  private vfoMemoryMode: 'vfo' | 'memory' = 'vfo';
+  private memoryChannel = 1;
+  private memories = new Map<number, MemoryChannel>();
+  private savedVfoA = 14_250_000;
+  private savedModeA: RadioModeCode = '2';
   private afGain = 148;
   private rfGain = 255;
   private micGain = 45;
@@ -44,10 +59,13 @@ export class VirtualYaesuRig extends EventEmitter {
     super();
     this.profile = profile;
     if (profile.model === 'FTX-1') {
-      this.vfoA = 14_250_000;
-      this.vfoB = 144_200_000;
-      this.modeA = '2'; // USB
-      this.modeB = 'H'; // C4FM-DN
+      this.vfoA = 146_940_000;
+      this.vfoB = 14_250_000;
+      this.modeA = '4'; // FM
+      this.modeB = '2'; // USB
+      this.repeaterShift = 'minus';
+      this.toneMode = 'enc';
+      this.ctcssIndex = 8; // 88.5 Hz
       this.powerWatts = profile.ftx1HeadType === 'field' ? 10 : 50;
     } else {
       this.vfoA = 7_074_000;
@@ -56,6 +74,82 @@ export class VirtualYaesuRig extends EventEmitter {
       this.modeB = '1'; // LSB
       this.powerWatts = 50;
     }
+    this.savedVfoA = this.vfoA;
+    this.savedModeA = this.modeA;
+    this.seedDefaultMemories();
+  }
+
+  private seedDefaultMemories(): void {
+    const isFtx1 = this.profile.model === 'FTX-1';
+    const presets: MemoryChannel[] = isFtx1
+      ? [
+          { channel: 1, frequencyHz: 146_520_000, mode: '4', shift: 'simplex', toneMode: 'off', tag: '2M CALLING' },
+          { channel: 2, frequencyHz: 146_940_000, mode: '4', shift: 'minus', toneMode: 'enc', tag: 'LOCAL 2M RPT' },
+          { channel: 3, frequencyHz: 147_060_000, mode: '4', shift: 'plus', toneMode: 'tsq', tag: 'ARES 2M TSQ' },
+          { channel: 4, frequencyHz: 444_500_000, mode: '4', shift: 'plus', toneMode: 'dcs', tag: '70CM DCS RPT' },
+          { channel: 5, frequencyHz: 446_000_000, mode: '4', shift: 'simplex', toneMode: 'off', tag: '70CM CALL' },
+          { channel: 6, frequencyHz: 52_525_000, mode: '4', shift: 'simplex', toneMode: 'off', tag: '6M FM CALL' },
+          { channel: 7, frequencyHz: 53_050_000, mode: '4', shift: 'minus', toneMode: 'enc', tag: '6M REPEATER' },
+          { channel: 8, frequencyHz: 29_620_000, mode: '4', shift: 'minus', toneMode: 'enc', tag: '10M FM RPT' },
+          { channel: 9, frequencyHz: 14_250_000, mode: '2', shift: 'simplex', toneMode: 'off', tag: '20M SSB CALL' },
+          { channel: 10, frequencyHz: 7_074_000, mode: 'C', shift: 'simplex', toneMode: 'off', tag: '40M FT8' },
+        ]
+      : [
+          { channel: 1, frequencyHz: 29_600_000, mode: '4', shift: 'simplex', toneMode: 'off', tag: '10M FM CALL' },
+          { channel: 2, frequencyHz: 29_620_000, mode: '4', shift: 'minus', toneMode: 'enc', tag: '10M FM RPT' },
+          { channel: 3, frequencyHz: 52_525_000, mode: '4', shift: 'simplex', toneMode: 'off', tag: '6M FM CALL' },
+          { channel: 4, frequencyHz: 53_050_000, mode: '4', shift: 'minus', toneMode: 'tsq', tag: '6M REPEATER' },
+          { channel: 5, frequencyHz: 14_250_000, mode: '2', shift: 'simplex', toneMode: 'off', tag: '20M SSB' },
+          { channel: 6, frequencyHz: 7_074_000, mode: 'C', shift: 'simplex', toneMode: 'off', tag: '40M FT8' },
+        ];
+    for (const m of presets) {
+      this.memories.set(m.channel, m);
+    }
+  }
+
+  private formatMemoryRead(ch: number): string | null {
+    const m = this.memories.get(ch);
+    if (!m) return null;
+    const isFtx1 = this.profile.model === 'FTX-1';
+    const chStr = isFtx1 ? padNumber(m.channel, 5) : padNumber(m.channel, 3);
+    const freqStr = padNumber(m.frequencyHz, 9);
+    const toneCode =
+      m.toneMode === 'tsq' ? '1' : m.toneMode === 'enc' ? '2' : m.toneMode === 'dcs' ? '3' : '0';
+    const shiftCode = m.shift === 'plus' ? '1' : m.shift === 'minus' ? '2' : '0';
+    return `MR${chStr}${freqStr}+000000${m.mode}1${toneCode}00${shiftCode};`;
+  }
+
+  private applyMemoryChannel(ch: number, respond: (frame: string) => void): void {
+    const m = this.memories.get(ch);
+    this.memoryChannel = ch;
+    this.vfoMemoryMode = 'memory';
+    if (m) {
+      this.vfoA = m.frequencyHz;
+      this.modeA = m.mode;
+      this.repeaterShift = m.shift;
+      this.toneMode = m.toneMode;
+    }
+    const isFtx1 = this.profile.model === 'FTX-1';
+    respond(isFtx1 ? `MC0${padNumber(ch, 5)};` : `MC${padNumber(ch, 3)};`);
+    if (isFtx1) respond('VM011;');
+    respond(`FA${padNumber(this.vfoA, 9)};`);
+    respond(`MD0${this.modeA};`);
+    const shiftCode = this.repeaterShift === 'plus' ? '1' : this.repeaterShift === 'minus' ? '2' : '0';
+    respond(`OS0${shiftCode};`);
+    const ctCode = isFtx1
+      ? this.toneMode === 'enc'
+        ? '1'
+        : this.toneMode === 'tsq'
+          ? '2'
+          : this.toneMode === 'dcs'
+            ? '3'
+            : '0'
+      : this.toneMode === 'tsq'
+        ? '1'
+        : this.toneMode === 'enc'
+          ? '2'
+          : '0';
+    respond(`CT0${ctCode};`);
   }
 
   public updateProfile(profile: RadioProfile): void {
@@ -290,6 +384,238 @@ export class VirtualYaesuRig extends EventEmitter {
             if (this.aiEnabled) {
               respond(`EX030704${val};`);
             }
+          }
+        } else if (args.length >= 6) {
+          const code = args.slice(0, 6);
+          const bandMap: Record<string, '10m' | '6m' | '2m' | '70cm'> = {
+            '010316': '10m',
+            '010317': '6m',
+            '010318': '2m',
+            '010319': '70cm',
+            '010310': '10m',
+            '010311': '6m',
+          };
+          const band = bandMap[code];
+          if (band) {
+            const is10kUnit = code === '010318' || code === '010319';
+            if (args.length === 6) {
+              const encoded = is10kUnit
+                ? Math.round(this.repeaterOffsetsKHz[band] / 10)
+                : this.repeaterOffsetsKHz[band];
+              respond(`EX${code}${padNumber(encoded, 4)};`);
+            } else if (args.length >= 10) {
+              const raw = parseInt(args.slice(6, 10), 10);
+              if (!Number.isNaN(raw)) {
+                this.repeaterOffsetsKHz[band] = is10kUnit ? raw * 10 : raw;
+                if (this.aiEnabled) {
+                  respond(`EX${code}${padNumber(raw, 4)};`);
+                }
+              }
+            }
+          }
+        }
+        break;
+      }
+      case 'OS': {
+        const shiftCode =
+          this.repeaterShift === 'plus' ? '1' : this.repeaterShift === 'minus' ? '2' : '0';
+        if (args.length === 1) {
+          respond(`OS0${shiftCode};`);
+        } else if (args.length >= 2 && args[0] === '0') {
+          const p2 = args[1];
+          if (p2 === '0') this.repeaterShift = 'simplex';
+          else if (p2 === '1') this.repeaterShift = 'plus';
+          else if (p2 === '2') this.repeaterShift = 'minus';
+          const out =
+            this.repeaterShift === 'plus' ? '1' : this.repeaterShift === 'minus' ? '2' : '0';
+          if (this.aiEnabled) respond(`OS0${out};`);
+        }
+        break;
+      }
+      case 'CT': {
+        const isFtx1 = this.profile.model === 'FTX-1';
+        const encodeCt = () =>
+          isFtx1
+            ? this.toneMode === 'enc'
+              ? '1'
+              : this.toneMode === 'tsq'
+                ? '2'
+                : this.toneMode === 'dcs'
+                  ? '3'
+                  : '0'
+            : this.toneMode === 'tsq'
+              ? '1'
+              : this.toneMode === 'enc'
+                ? '2'
+                : '0';
+        if (args.length === 1) {
+          respond(`CT0${encodeCt()};`);
+        } else if (args.length >= 2 && args[0] === '0') {
+          const p2 = args[1];
+          if (isFtx1) {
+            if (p2 === '0') this.toneMode = 'off';
+            else if (p2 === '1') this.toneMode = 'enc';
+            else if (p2 === '2') this.toneMode = 'tsq';
+            else if (p2 === '3') this.toneMode = 'dcs';
+          } else {
+            if (p2 === '0') this.toneMode = 'off';
+            else if (p2 === '1') this.toneMode = 'tsq';
+            else if (p2 === '2') this.toneMode = 'enc';
+          }
+          if (this.aiEnabled) respond(`CT0${encodeCt()};`);
+        }
+        break;
+      }
+      case 'CN': {
+        if (args.length === 2 && args[0] === '0') {
+          if (args[1] === '0') respond(`CN00${padNumber(this.ctcssIndex, 3)};`);
+          else if (args[1] === '1') respond(`CN01${padNumber(this.dcsIndex, 3)};`);
+        } else if (args.length >= 5 && args[0] === '0') {
+          const idx = parseInt(args.slice(2, 5), 10);
+          if (!Number.isNaN(idx)) {
+            if (args[1] === '0' && idx >= 0 && idx <= 49) {
+              this.ctcssIndex = idx;
+              if (this.aiEnabled) respond(`CN00${padNumber(this.ctcssIndex, 3)};`);
+            } else if (args[1] === '1' && idx >= 0 && idx <= 103) {
+              this.dcsIndex = idx;
+              if (this.aiEnabled) respond(`CN01${padNumber(this.dcsIndex, 3)};`);
+            }
+          }
+        }
+        break;
+      }
+      case 'VM': {
+        const isFtx1 = this.profile.model === 'FTX-1';
+        if (args === '') {
+          // Toggle VFO <-> Memory (FT-710)
+          if (this.vfoMemoryMode === 'vfo') {
+            this.savedVfoA = this.vfoA;
+            this.savedModeA = this.modeA;
+            this.applyMemoryChannel(this.memoryChannel, respond);
+          } else {
+            this.vfoMemoryMode = 'vfo';
+            this.vfoA = this.savedVfoA;
+            this.modeA = this.savedModeA;
+            respond(isFtx1 ? 'VM000;' : 'MC000;');
+            respond(`FA${padNumber(this.vfoA, 9)};`);
+            respond(`MD0${this.modeA};`);
+          }
+        } else if (args.length === 1) {
+          respond(`VM0${this.vfoMemoryMode === 'memory' ? '11' : '00'};`);
+        } else if (args.length >= 3 && args[0] === '0') {
+          const p2 = args.slice(1, 3);
+          if (p2 === '00') {
+            if (this.vfoMemoryMode === 'memory') {
+              this.vfoA = this.savedVfoA;
+              this.modeA = this.savedModeA;
+            }
+            this.vfoMemoryMode = 'vfo';
+            respond('VM000;');
+            respond(`FA${padNumber(this.vfoA, 9)};`);
+            respond(`MD0${this.modeA};`);
+          } else {
+            if (this.vfoMemoryMode === 'vfo') {
+              this.savedVfoA = this.vfoA;
+              this.savedModeA = this.modeA;
+            }
+            this.applyMemoryChannel(this.memoryChannel, respond);
+          }
+        }
+        break;
+      }
+      case 'MC': {
+        const isFtx1 = this.profile.model === 'FTX-1';
+        if (args === '') {
+          if (isFtx1) {
+            respond(`MC0${padNumber(this.memoryChannel, 5)};`);
+          } else {
+            respond(this.vfoMemoryMode === 'memory' ? `MC${padNumber(this.memoryChannel, 3)};` : 'MC000;');
+          }
+        } else {
+          const ch = isFtx1 && args.length >= 6 ? parseInt(args.slice(1, 6), 10) : parseInt(args, 10);
+          if (!Number.isNaN(ch) && ch >= 1 && ch <= 99) {
+            if (this.vfoMemoryMode === 'vfo') {
+              this.savedVfoA = this.vfoA;
+              this.savedModeA = this.modeA;
+            }
+            this.applyMemoryChannel(ch, respond);
+          }
+        }
+        break;
+      }
+      case 'CH': {
+        const programmed = Array.from(this.memories.keys()).sort((a, b) => a - b);
+        if (programmed.length > 0) {
+          const idx = programmed.indexOf(this.memoryChannel);
+          const dir = args === '1' ? -1 : 1;
+          const nextIdx =
+            idx === -1
+              ? 0
+              : (idx + dir + programmed.length) % programmed.length;
+          this.applyMemoryChannel(programmed[nextIdx], respond);
+        }
+        break;
+      }
+      case 'MR': {
+        const ch = parseInt(args, 10);
+        if (!Number.isNaN(ch) && ch >= 1 && ch <= 99) {
+          const formatted = this.formatMemoryRead(ch);
+          respond(formatted ?? '?;');
+        } else {
+          respond('?;');
+        }
+        break;
+      }
+      case 'MT': {
+        const isFtx1 = this.profile.model === 'FTX-1';
+        const chLen = isFtx1 ? 5 : 3;
+        const ch = parseInt(args.slice(0, chLen), 10);
+        if (Number.isNaN(ch) || ch < 1 || ch > 99) {
+          respond('?;');
+          break;
+        }
+        if (args.length <= chLen) {
+          const mem = this.memories.get(ch);
+          if (!mem) {
+            respond('?;');
+          } else {
+            const paddedTag = mem.tag.slice(0, 12).padEnd(12, ' ');
+            respond(`MT${padNumber(ch, chLen)}${paddedTag};`);
+          }
+        } else {
+          const tag = args.slice(chLen, chLen + 12).trim();
+          const mem = this.memories.get(ch);
+          if (mem) {
+            mem.tag = tag;
+            const paddedTag = mem.tag.slice(0, 12).padEnd(12, ' ');
+            respond(`MT${padNumber(ch, chLen)}${paddedTag};`);
+          }
+        }
+        break;
+      }
+      case 'MW': {
+        const isFtx1 = this.profile.model === 'FTX-1';
+        const chLen = isFtx1 && args.length >= 27 ? 5 : 3;
+        if (args.length >= chLen + 22) {
+          const ch = parseInt(args.slice(0, chLen), 10);
+          const freqHz = parseInt(args.slice(chLen, chLen + 9), 10);
+          const modeChar = args[chLen + 16]?.toUpperCase() as RadioModeCode;
+          const toneChar = args[chLen + 18];
+          const shiftChar = args[chLen + 21];
+          if (!Number.isNaN(ch) && ch >= 1 && ch <= 99 && !Number.isNaN(freqHz) && freqHz > 0) {
+            const existing = this.memories.get(ch);
+            const toneMode: ToneMode =
+              toneChar === '1' ? 'tsq' : toneChar === '2' ? 'enc' : toneChar === '3' ? 'dcs' : 'off';
+            const shift: RepeaterShift =
+              shiftChar === '1' ? 'plus' : shiftChar === '2' ? 'minus' : 'simplex';
+            this.memories.set(ch, {
+              channel: ch,
+              frequencyHz: freqHz,
+              mode: modeChar || '4',
+              shift,
+              toneMode,
+              tag: existing?.tag || `CH ${padNumber(ch, 2)}`,
+            });
           }
         }
         break;

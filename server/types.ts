@@ -6,6 +6,20 @@ export type KeyingPin = 'OFF' | 'RTS' | 'DTR';
 
 export type BaudRate = 38400 | 115200;
 
+export type RepeaterShift = 'simplex' | 'plus' | 'minus';
+
+export type ToneMode = 'off' | 'enc' | 'tsq' | 'dcs';
+
+export interface MemoryChannel {
+  channel: number; // 1 - 99
+  frequencyHz: number;
+  mode: RadioModeCode;
+  shift: RepeaterShift;
+  toneMode: ToneMode;
+  tag: string;
+  empty?: boolean;
+}
+
 export type RadioModeCode =
   | '1' // LSB
   | '2' // USB
@@ -112,6 +126,15 @@ export interface RadioState {
   agcMode: 0 | 1 | 2 | 3 | 4; // GT0: 0=OFF, 1=FAST, 2=MID, 3=SLOW, 4=AUTO
   atuState: 'off' | 'on' | 'tuning';
   antennaPort: 1 | 2; // FTX-1 Optima SPA-1 HF ANT SELECT (EX030704)
+  repeaterShift: RepeaterShift; // OS0: 0=simplex, 1=plus, 2=minus
+  repeaterOffsetKHz: number; // Band-plan or custom offset in kHz (100/500/600/5000)
+  toneMode: ToneMode; // CT0: off, enc, tsq, dcs
+  ctcssIndex: number; // CN00: 000-049 (67.0 - 254.1 Hz)
+  dcsIndex: number; // CN01: 000-103 (023 - 754)
+  vfoMemoryMode: 'vfo' | 'memory'; // VM0: 00=VFO, 11=Memory
+  memoryChannel: number; // Active MC channel (1-99)
+  memoryScanning: boolean;
+  memoryScanProgress: { current: number; total: number } | null;
   afGain: number; // 0-255 (radio AG0)
   rfGain: number; // 0-255 (radio RG0)
   micGain: number; // 0-100 (radio MG)

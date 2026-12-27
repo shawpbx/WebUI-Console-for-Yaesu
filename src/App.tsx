@@ -15,10 +15,11 @@ import { AudioPttDeck } from './components/AudioPttDeck';
 import { DspControlDeck } from './components/DspControlDeck';
 import { HardwareSetupModal, type SetupModalTab } from './components/HardwareSetupModal';
 import { LoginScreen } from './components/LoginScreen';
+import { MemoryDrawer } from './components/MemoryDrawer';
 import { MeterPanel } from './components/MeterPanel';
 import { RadioSettingsModal } from './components/RadioSettingsModal';
 import { VfoDisplay } from './components/VfoDisplay';
-import type { CatLogEntry, RadioProfile, RadioState } from './types';
+import type { CatLogEntry, MemoryChannel, RadioProfile, RadioState } from './types';
 import { WebRigAudioEngine } from './utils/audioEngine';
 
 const AUTO_OFF_PRESETS: Array<{ label: string; minutes: number }> = [
@@ -51,9 +52,11 @@ export default function App() {
   const [profiles, setProfiles] = useState<RadioProfile[]>([]);
   const [state, setState] = useState<RadioState | null>(null);
   const [catLog, setCatLog] = useState<CatLogEntry[]>([]);
+  const [memories, setMemories] = useState<MemoryChannel[]>([]);
   const [setupOpen, setSetupOpen] = useState(false);
   const [setupTab, setSetupTab] = useState<SetupModalTab>('profiles');
   const [radioGuideOpen, setRadioGuideOpen] = useState(false);
+  const [memoryDrawerOpen, setMemoryDrawerOpen] = useState(false);
 
   const [audioEnabled, setAudioEnabled] = useState(false);
   const [micArmed, setMicArmed] = useState(false);
@@ -118,10 +121,13 @@ export default function App() {
             setState(msg.state);
             setProfiles(msg.profiles || []);
             setCatLog(msg.catLog || []);
+            setMemories(msg.memories || []);
           } else if (msg.type === 'state') {
             setState(msg.state);
           } else if (msg.type === 'profiles') {
             setProfiles(msg.profiles || []);
+          } else if (msg.type === 'memories') {
+            setMemories(msg.memories || []);
           } else if (msg.type === 'cat-log' && msg.entry) {
             setCatLog((prev) => [...prev.slice(-79), msg.entry]);
           } else if (msg.type === 'pong' && typeof msg.ts === 'number') {
@@ -603,7 +609,12 @@ export default function App() {
         ) : (
           <>
             {/* Top Full-Width VFO-A / VFO-B Display */}
-            <VfoDisplay state={state} onAction={sendAction} />
+            <VfoDisplay
+              state={state}
+              memoryCount={memories.length}
+              onAction={sendAction}
+              onOpenMemories={() => setMemoryDrawerOpen(true)}
+            />
 
             {/* Real-Time S-Meter, PO, SWR, ALC & AF-FFT Scope */}
             <MeterPanel state={state} analyser={audioRef.current?.getAnalyser() ?? null} />
@@ -653,6 +664,16 @@ export default function App() {
         activeModel={state?.model || 'FTX-1'}
         onClose={() => setRadioGuideOpen(false)}
       />
+
+      {state && (
+        <MemoryDrawer
+          open={memoryDrawerOpen}
+          state={state}
+          memories={memories}
+          onClose={() => setMemoryDrawerOpen(false)}
+          onAction={sendAction}
+        />
+      )}
     </div>
   );
 }

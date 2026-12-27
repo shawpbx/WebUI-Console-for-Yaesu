@@ -2,8 +2,14 @@ import { EventEmitter } from 'node:events';
 import { SerialPort } from 'serialport';
 import { AudioBridge } from './audioBridge.ts';
 import {
+  buildReadMemoryChannel,
+  buildReadMemoryTag,
+  buildReadRepeaterOffset,
+  buildSelectMemoryChannel,
   buildSetAntenna,
   buildSetAtu,
+  buildSetCtcssIndex,
+  buildSetDcsIndex,
   buildSetDnr,
   buildSetFilterWidth,
   buildSetFreqA,
@@ -12,12 +18,29 @@ import {
   buildSetMode,
   buildSetPower,
   buildSetPowerSwitch,
+  buildSetRepeaterOffset,
+  buildSetRepeaterShift,
+  buildSetToneMode,
+  buildSetVfoMemoryMode,
+  buildWriteMemoryChannel,
+  buildWriteMemoryTag,
   getFilterWidthLabel,
+  getRepeaterBandFromHz,
   padNumber,
   parseCatResponse,
+  parseMemoryReadFrame,
+  parseMemoryTagFrame,
 } from './catProtocol.ts';
 import { loadProfiles, saveProfiles, validateProfilePatch } from './configStore.ts';
-import type { CatLogEntry, RadioModeCode, RadioProfile, RadioState } from './types.ts';
+import type {
+  CatLogEntry,
+  MemoryChannel,
+  RadioModeCode,
+  RadioProfile,
+  RadioState,
+  RepeaterShift,
+  ToneMode,
+} from './types.ts';
 import { VirtualYaesuRig } from './virtualRig.ts';
 
 const PTT_WATCHDOG_TIMEOUT_MS = 1500;
@@ -49,6 +72,12 @@ export class RadioManager extends EventEmitter {
   private txStartedAtMs: number | null = null;
   private lastActivityMs = Date.now();
   private lastAutoOffBroadcastSec: number | null = null;
+  private memoryChannels = new Map<number, MemoryChannel>();
+  private memoryScanQueue: number[] = [];
+  private memoryScanPendingCh: number | null = null;
+  private memoryScanWaitingTag = false;
+  private memoryScanTotal = 0;
+  private memoryScanTimer: ReturnType<typeof setTimeout> | null = null;
   public readonly audioBridge: AudioBridge;
 
   constructor() {
@@ -122,6 +151,15 @@ export class RadioManager extends EventEmitter {
       agcMode: 4,
       atuState: 'off',
       antennaPort: 1,
+      repeaterShift: 'simplex',
+      repeaterOffsetKHz: isFtx1 ? 600 : 100,
+      toneMode: 'off',
+      ctcssIndex: 8, // 88.5 Hz
+      dcsIndex: 0, // 023
+      vfoMemoryMode: 'vfo',
+      memoryChannel: 1,
+      memoryScanning: false,
+      memoryScanProgress: null,
       afGain: 148,
       rfGain: 255,
       micGain: 45,
@@ -172,6 +210,79 @@ export class RadioManager extends EventEmitter {
 
   public getCatLog(): CatLogEntry[] {
     return this.catLog;
+  }
+
+  public getMemoryChannels(): MemoryChannel[] {
+    return Array.from(this.memoryChannels.values())
+      .filter((m) => !m.empty && m.frequencyHz > 0)
+      .sort((a, b) => a.channel - b.channel);
+  }
+
+  private emitMemories(): void {
+    this.emit('memories', this.getMemoryChannels());
+  }
+
+  private cancelMemoryScan(): void {
+    if (this.memoryScanTimer) {
+      clearTimeout(this.memoryScanTimer);
+      this.memoryScanTimer = null;
+    }
+    this.memoryScanQueue = [];
+    this.memoryScanPendingCh = null;
+    this.memoryScanWaitingTag = false;
+    this.memoryScanTotal = 0;
+    if (this.state && (this.state.memoryScanning || this.state.memoryScanProgress !== null)) {
+      this.state.memoryScanning = false;
+      this.state.memoryScanProgress = null;
+      this.emitState();
+    }
+  }
+
+  private startMemoryScan(startCh = 1, endCh = 25): void {
+    if (!this.state.connected || !this.state.powerOn) return;
+    this.cancelMemoryScan();
+    const s = Math.max(1, Math.min(99, Math.round(startCh)));
+    const e = Math.max(s, Math.min(99, Math.round(endCh)));
+    const list: number[] = [];
+    for (let ch = s; ch <= e; ch++) {
+      list.push(ch);
+    }
+    this.memoryScanQueue = list;
+    this.memoryScanTotal = list.length;
+    this.state.memoryScanning = true;
+    this.state.memoryScanProgress = { current: 0, total: list.length };
+    this.pushCatLog('SYS', `Scanning radio memory channels ${s}-${e}...`);
+    this.emitState();
+    this.scanNextMemoryChannel();
+  }
+
+  private scanNextMemoryChannel(): void {
+    if (this.memoryScanTimer) {
+      clearTimeout(this.memoryScanTimer);
+      this.memoryScanTimer = null;
+    }
+    if (!this.state.connected || !this.state.powerOn || this.memoryScanQueue.length === 0) {
+      this.memoryScanPendingCh = null;
+      this.memoryScanWaitingTag = false;
+      this.state.memoryScanning = false;
+      this.state.memoryScanProgress = null;
+      this.emitMemories();
+      this.emitState();
+      return;
+    }
+    const profile = this.getActiveProfile();
+    const ch = this.memoryScanQueue.shift()!;
+    this.memoryScanPendingCh = ch;
+    this.memoryScanWaitingTag = false;
+    this.state.memoryScanProgress = {
+      current: this.memoryScanTotal - this.memoryScanQueue.length,
+      total: this.memoryScanTotal,
+    };
+    this.emitState();
+    this.enqueueCommand(buildReadMemoryChannel(ch, profile.model));
+    this.memoryScanTimer = setTimeout(() => {
+      this.scanNextMemoryChannel();
+    }, 350);
   }
 
   private pushCatLog(dir: 'TX' | 'RX' | 'SYS', frame: string): void {
@@ -226,7 +337,10 @@ export class RadioManager extends EventEmitter {
     this.txStartedAtMs = null;
     this.lastActivityMs = Date.now();
     this.lastAutoOffBroadcastSec = null;
+    this.memoryChannels.clear();
+    this.cancelMemoryScan();
     this.state = this.createInitialState(profile);
+    this.emitMemories();
     this.pushCatLog('SYS', `Activating ${profile.name} (${profile.model} · ${profile.transport.toUpperCase()})`);
 
     if (profile.transport === 'serial') {
@@ -388,6 +502,7 @@ export class RadioManager extends EventEmitter {
       clearTimeout(this.powerWakeTimer);
       this.powerWakeTimer = null;
     }
+    this.cancelMemoryScan();
     this.txStartedAtMs = null;
     this.lastAutoOffBroadcastSec = null;
     this.pendingAtuFallbacks = [];
@@ -440,6 +555,11 @@ export class RadioManager extends EventEmitter {
       'AC;',
       ...(profile.model === 'FTX-1' ? ['RI0;'] : []),
       ...(profile.model === 'FTX-1' && profile.ftx1HeadType === 'optima' ? ['EX030704;'] : []),
+      'OS0;',
+      'CT0;',
+      'CN00;',
+      ...(profile.model === 'FTX-1' ? ['CN01;', 'VM0;'] : []),
+      'MC;',
       'AG0;',
       'RG0;',
       'MG;',
@@ -747,14 +867,69 @@ export class RadioManager extends EventEmitter {
       this.pushCatLog('RX', frame);
     }
 
-    // Handle ?; rejection fallback for ATU commands (e.g. P1=0 vs P1=1 or P3=3 vs P3=2)
+    // Handle ?; rejection fallback for ATU commands or empty memory scan slots
     if (frame === '?;') {
+      if (this.memoryScanPendingCh !== null) {
+        if (!this.memoryScanWaitingTag) {
+          this.memoryChannels.delete(this.memoryScanPendingCh);
+        }
+        this.scanNextMemoryChannel();
+        return;
+      }
       if (Date.now() - this.lastAtuSendTs < 600 && this.pendingAtuFallbacks.length > 0) {
         const nextCmd = this.pendingAtuFallbacks.shift()!;
         this.lastAtuSendTs = Date.now();
         this.pushCatLog('SYS', `ATU command rejected (?;), trying fallback ${nextCmd}`);
         this.enqueueCommand(nextCmd);
         this.scheduleAtuReadback(250);
+      }
+      return;
+    }
+
+    // Handle Memory Read (MR) and Memory Tag (MT) responses
+    if (frame.startsWith('MR')) {
+      const parsed = parseMemoryReadFrame(frame, this.state.model);
+      if (parsed) {
+        if (parsed.empty) {
+          this.memoryChannels.delete(parsed.channel);
+          this.emitMemories();
+          if (this.memoryScanPendingCh === parsed.channel) {
+            this.scanNextMemoryChannel();
+          }
+        } else {
+          const existing = this.memoryChannels.get(parsed.channel);
+          this.memoryChannels.set(parsed.channel, {
+            ...parsed,
+            tag: existing?.tag || parsed.tag || '',
+          });
+          this.emitMemories();
+          if (this.memoryScanPendingCh === parsed.channel) {
+            this.memoryScanWaitingTag = true;
+            if (this.memoryScanTimer) clearTimeout(this.memoryScanTimer);
+            this.enqueueCommand(buildReadMemoryTag(parsed.channel, this.state.model));
+            this.memoryScanTimer = setTimeout(() => {
+              this.scanNextMemoryChannel();
+            }, 300);
+          }
+        }
+      } else if (this.memoryScanPendingCh !== null) {
+        this.scanNextMemoryChannel();
+      }
+      return;
+    }
+
+    if (frame.startsWith('MT')) {
+      const parsed = parseMemoryTagFrame(frame, this.state.model);
+      if (parsed) {
+        const existing = this.memoryChannels.get(parsed.channel);
+        if (existing) {
+          existing.tag = parsed.tag;
+          this.memoryChannels.set(parsed.channel, existing);
+          this.emitMemories();
+        }
+        if (this.memoryScanPendingCh === parsed.channel) {
+          this.scanNextMemoryChannel();
+        }
       }
       return;
     }
@@ -772,6 +947,7 @@ export class RadioManager extends EventEmitter {
     const wasTuning = this.state.atuState === 'tuning';
     const prevHeadType = this.state.ftx1HeadType;
     const prevPowerOn = this.state.powerOn;
+    const prevBand = getRepeaterBandFromHz(this.state.vfoAHz)?.id ?? null;
     const patch = parseCatResponse(frame, this.state);
     if (patch) {
       Object.assign(this.state, patch);
@@ -780,10 +956,19 @@ export class RadioManager extends EventEmitter {
         this.state.txElapsedSec = 0;
         this.state.autoPowerOffRemainingSec = null;
         this.lastAutoOffBroadcastSec = null;
+        this.cancelMemoryScan();
         this.audioBridge.stop();
       } else if (!prevPowerOn && patch.powerOn === true) {
         this.lastActivityMs = Date.now();
         this.state.autoPowerOffTriggered = false;
+      }
+      const nextBandInfo = getRepeaterBandFromHz(this.state.vfoAHz);
+      if (nextBandInfo && nextBandInfo.id !== prevBand) {
+        this.state.repeaterOffsetKHz = nextBandInfo.defaultOffsetKHz;
+        const readOff = buildReadRepeaterOffset(this.state.model, nextBandInfo.id);
+        if (readOff) this.enqueueCommand(readOff, true);
+        this.enqueueCommand('OS0;', true);
+        this.enqueueCommand('CT0;', true);
       }
       this.audioBridge.updateSynthHints(this.state.vfoAHz, this.state.dnrLevel);
       this.emitState();
@@ -1025,6 +1210,186 @@ export class RadioManager extends EventEmitter {
         // Confirm active antenna and refresh per-antenna ATU state after relay settles
         this.enqueueCommand('EX030704;');
         this.scheduleAtuReadback(200);
+        break;
+      }
+      case 'setRepeaterShift': {
+        const shift: RepeaterShift =
+          payload.shift === 'plus' || payload.shift === 'minus' ? payload.shift : 'simplex';
+        this.enqueueCommand(buildSetRepeaterShift(shift, 0));
+        this.state.repeaterShift = shift;
+
+        // Automatically apply standard band-plan offset (or custom offset if provided) on 10m/6m/2m/70cm
+        if (shift !== 'simplex') {
+          const bandInfo = getRepeaterBandFromHz(this.state.vfoAHz);
+          if (bandInfo) {
+            const requestedOffset = Number(payload.offsetKHz);
+            const targetOffset =
+              Number.isFinite(requestedOffset) && requestedOffset >= 0
+                ? requestedOffset
+                : bandInfo.defaultOffsetKHz;
+            const offsetCmd = buildSetRepeaterOffset(profile.model, bandInfo.id, targetOffset);
+            if (offsetCmd) {
+              this.enqueueCommand(offsetCmd);
+              this.state.repeaterOffsetKHz = targetOffset;
+              const readOff = buildReadRepeaterOffset(profile.model, bandInfo.id);
+              if (readOff && !this.state.aiEnabled) this.enqueueCommand(readOff);
+            }
+          }
+        }
+        if (!this.state.aiEnabled) this.enqueueCommand('OS0;');
+        this.emitState();
+        break;
+      }
+      case 'setRepeaterOffset': {
+        const offsetKHz = Number(payload.offsetKHz);
+        const bandInfo = getRepeaterBandFromHz(this.state.vfoAHz);
+        if (bandInfo && Number.isFinite(offsetKHz) && offsetKHz >= 0) {
+          const clamped = Math.max(
+            0,
+            Math.min(bandInfo.maxOffsetKHz, Math.round(offsetKHz / bandInfo.stepKHz) * bandInfo.stepKHz)
+          );
+          const cmd = buildSetRepeaterOffset(profile.model, bandInfo.id, clamped);
+          if (cmd) {
+            this.enqueueCommand(cmd);
+            this.state.repeaterOffsetKHz = clamped;
+            const readOff = buildReadRepeaterOffset(profile.model, bandInfo.id);
+            if (readOff && !this.state.aiEnabled) this.enqueueCommand(readOff);
+            this.emitState();
+          }
+        }
+        break;
+      }
+      case 'setToneMode': {
+        const requested = String(payload.mode || 'off');
+        let mode: ToneMode =
+          requested === 'enc' || requested === 'tsq' || requested === 'dcs' ? requested : 'off';
+        if (profile.model !== 'FTX-1' && mode === 'dcs') {
+          mode = 'off';
+        }
+        this.enqueueCommand(buildSetToneMode(mode, profile.model, 0));
+        this.state.toneMode = mode;
+        if (!this.state.aiEnabled) this.enqueueCommand('CT0;');
+        this.emitState();
+        break;
+      }
+      case 'setCtcssIndex': {
+        const idx = Math.max(0, Math.min(49, Math.round(Number(payload.index) || 0)));
+        this.enqueueCommand(buildSetCtcssIndex(idx, 0));
+        this.state.ctcssIndex = idx;
+        if (!this.state.aiEnabled) this.enqueueCommand('CN00;');
+        this.emitState();
+        break;
+      }
+      case 'setDcsIndex': {
+        if (profile.model !== 'FTX-1') break;
+        const idx = Math.max(0, Math.min(103, Math.round(Number(payload.index) || 0)));
+        this.enqueueCommand(buildSetDcsIndex(idx, 0));
+        this.state.dcsIndex = idx;
+        if (!this.state.aiEnabled) this.enqueueCommand('CN01;');
+        this.emitState();
+        break;
+      }
+      case 'toggleVfoMemory': {
+        const target: 'vfo' | 'memory' =
+          payload.mode === 'vfo' || payload.mode === 'memory'
+            ? payload.mode
+            : this.state.vfoMemoryMode === 'vfo'
+              ? 'memory'
+              : 'vfo';
+        this.enqueueCommand(buildSetVfoMemoryMode(target, profile.model));
+        this.state.vfoMemoryMode = target;
+        if (profile.model === 'FTX-1') this.enqueueCommand('VM0;');
+        this.enqueueCommand('MC;');
+        this.enqueueCommand('FA;');
+        this.enqueueCommand('MD0;');
+        this.enqueueCommand('OS0;');
+        this.enqueueCommand('CT0;');
+        this.emitState();
+        break;
+      }
+      case 'recallMemory': {
+        const ch = Math.max(1, Math.min(99, Math.round(Number(payload.channel) || 1)));
+        if (profile.model === 'FTX-1' && this.state.vfoMemoryMode !== 'memory') {
+          this.enqueueCommand(buildSetVfoMemoryMode('memory', profile.model));
+        }
+        this.enqueueCommand(buildSelectMemoryChannel(ch, profile.model));
+        this.state.vfoMemoryMode = 'memory';
+        this.state.memoryChannel = ch;
+        if (profile.model === 'FTX-1') this.enqueueCommand('VM0;');
+        this.enqueueCommand('MC;');
+        this.enqueueCommand('FA;');
+        this.enqueueCommand('MD0;');
+        this.enqueueCommand('OS0;');
+        this.enqueueCommand('CT0;');
+        this.enqueueCommand('CN00;');
+        if (profile.model === 'FTX-1') this.enqueueCommand('CN01;');
+        this.emitState();
+        break;
+      }
+      case 'stepMemory': {
+        const dir = payload.direction === 'down' ? '1' : '0';
+        if (profile.model === 'FTX-1' && this.state.vfoMemoryMode !== 'memory') {
+          this.enqueueCommand(buildSetVfoMemoryMode('memory', profile.model));
+        }
+        this.enqueueCommand(`CH${dir};`);
+        this.state.vfoMemoryMode = 'memory';
+        this.enqueueCommand('MC;');
+        this.enqueueCommand('FA;');
+        this.enqueueCommand('MD0;');
+        this.enqueueCommand('OS0;');
+        this.enqueueCommand('CT0;');
+        this.emitState();
+        break;
+      }
+      case 'scanMemories': {
+        const start = Number(payload.start) || 1;
+        const end = Number(payload.end) || 25;
+        this.startMemoryScan(start, end);
+        break;
+      }
+      case 'cancelMemoryScan': {
+        this.cancelMemoryScan();
+        break;
+      }
+      case 'writeMemory': {
+        const ch = Math.max(1, Math.min(99, Math.round(Number(payload.channel) || 1)));
+        const freqHz = Number.isFinite(Number(payload.frequencyHz))
+          ? Number(payload.frequencyHz)
+          : this.state.vfoAHz;
+        const mode = (
+          typeof payload.mode === 'string' && payload.mode.length === 1
+            ? payload.mode.toUpperCase()
+            : this.state.modeA
+        ) as RadioModeCode;
+        const shift: RepeaterShift =
+          payload.shift === 'plus' || payload.shift === 'minus' || payload.shift === 'simplex'
+            ? payload.shift
+            : this.state.repeaterShift;
+        const toneMode: ToneMode =
+          payload.toneMode === 'enc' ||
+          payload.toneMode === 'tsq' ||
+          payload.toneMode === 'dcs' ||
+          payload.toneMode === 'off'
+            ? payload.toneMode
+            : this.state.toneMode;
+        const tag = typeof payload.tag === 'string' ? payload.tag.trim() : '';
+
+        this.enqueueCommand(buildWriteMemoryChannel(ch, freqHz, mode, toneMode, shift, profile.model));
+        if (tag.length > 0) {
+          this.enqueueCommand(buildWriteMemoryTag(ch, tag, profile.model));
+        }
+        // Optimistically cache + read back from radio to confirm
+        this.memoryChannels.set(ch, {
+          channel: ch,
+          frequencyHz: freqHz,
+          mode,
+          shift,
+          toneMode,
+          tag,
+        });
+        this.emitMemories();
+        this.enqueueCommand(buildReadMemoryChannel(ch, profile.model));
+        this.enqueueCommand(buildReadMemoryTag(ch, profile.model));
         break;
       }
       case 'setSplit': {

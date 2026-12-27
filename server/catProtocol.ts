@@ -1,4 +1,11 @@
-import type { RadioModeCode, RadioModel, RadioState } from './types.ts';
+import type {
+  MemoryChannel,
+  RadioModeCode,
+  RadioModel,
+  RadioState,
+  RepeaterShift,
+  ToneMode,
+} from './types.ts';
 
 export const MODE_LABELS: Record<RadioModeCode, string> = {
   '1': 'LSB',
@@ -174,6 +181,222 @@ export function buildSetPowerSwitch(on: boolean): string {
   return on ? 'PS1;' : 'PS0;';
 }
 
+export type RepeaterBandId = '10m' | '6m' | '2m' | '70cm';
+
+export function getRepeaterBandFromHz(
+  hz: number
+): { id: RepeaterBandId; defaultOffsetKHz: number; stepKHz: number; maxOffsetKHz: number } | null {
+  if (hz >= 28_000_000 && hz <= 29_700_000) {
+    return { id: '10m', defaultOffsetKHz: 100, stepKHz: 10, maxOffsetKHz: 1000 };
+  }
+  if (hz >= 50_000_000 && hz <= 54_000_000) {
+    return { id: '6m', defaultOffsetKHz: 500, stepKHz: 10, maxOffsetKHz: 4000 };
+  }
+  if (hz >= 144_000_000 && hz <= 148_000_000) {
+    return { id: '2m', defaultOffsetKHz: 600, stepKHz: 50, maxOffsetKHz: 10000 };
+  }
+  if (hz >= 420_000_000 && hz <= 450_000_000) {
+    return { id: '70cm', defaultOffsetKHz: 5000, stepKHz: 50, maxOffsetKHz: 10000 };
+  }
+  return null;
+}
+
+export function buildSetRepeaterShift(shift: RepeaterShift, vfo: 0 | 1 = 0): string {
+  // OS P1 P2; -> P2: 0=Simplex, 1=Plus (+), 2=Minus (-)
+  const code = shift === 'plus' ? '1' : shift === 'minus' ? '2' : '0';
+  return `OS${vfo}${code};`;
+}
+
+export function getRepeaterOffsetExCode(model: RadioModel, band: RepeaterBandId): string | null {
+  if (model === 'FTX-1') {
+    // FTX-1 CAT Manual 2507-B Table 3 (01 RADIO SETTING -> 03 MODE FM):
+    // 16: RPT SHIFT(28MHz), 17: RPT SHIFT(50MHz), 18: RPT SHIFT(144MHz), 19: RPT SHIFT(430MHz)
+    if (band === '10m') return '010316';
+    if (band === '6m') return '010317';
+    if (band === '2m') return '010318';
+    if (band === '70cm') return '010319';
+    return null;
+  }
+  // FT-710 CAT Manual (01 RADIO SETTING -> 03 MODE FM): 10=28MHz, 11=50MHz
+  if (band === '10m') return '010310';
+  if (band === '6m') return '010311';
+  return null;
+}
+
+export function buildReadRepeaterOffset(model: RadioModel, band: RepeaterBandId): string | null {
+  const code = getRepeaterOffsetExCode(model, band);
+  return code ? `EX${code};` : null;
+}
+
+export function buildSetRepeaterOffset(
+  model: RadioModel,
+  band: RepeaterBandId,
+  offsetKHz: number
+): string | null {
+  const code = getRepeaterOffsetExCode(model, band);
+  if (!code) return null;
+  if (band === '10m') {
+    const clamped = Math.max(0, Math.min(1000, Math.round(offsetKHz / 10) * 10));
+    return `EX${code}${padNumber(clamped, 4)};`;
+  }
+  if (band === '6m') {
+    const clamped = Math.max(0, Math.min(4000, Math.round(offsetKHz / 10) * 10));
+    return `EX${code}${padNumber(clamped, 4)};`;
+  }
+  // 2m & 70cm on FTX-1: 50 kHz step, encoded in 10 kHz units (0060 = 0.60 MHz, 0500 = 5.00 MHz)
+  const clampedKHz = Math.max(0, Math.min(10000, Math.round(offsetKHz / 50) * 50));
+  const units10k = Math.round(clampedKHz / 10);
+  return `EX${code}${padNumber(units10k, 4)};`;
+}
+
+export function buildSetToneMode(mode: ToneMode, model: RadioModel, vfo: 0 | 1 = 0): string {
+  // FTX-1 CAT Manual 2507-B p.10: CT P1 P2; 0=OFF, 1=CTCSS ENC, 2=CTCSS TSQ (ENC/DEC), 3=DCS
+  // FT-710 CAT Manual: CT P1 P2; 0=OFF, 1=CTCSS ENC/DEC (TSQ), 2=CTCSS ENC
+  if (model === 'FTX-1') {
+    const code = mode === 'enc' ? '1' : mode === 'tsq' ? '2' : mode === 'dcs' ? '3' : '0';
+    return `CT${vfo}${code};`;
+  }
+  const code = mode === 'tsq' ? '1' : mode === 'enc' ? '2' : '0';
+  return `CT${vfo}${code};`;
+}
+
+export function buildSetCtcssIndex(index: number, vfo: 0 | 1 = 0): string {
+  const clamped = Math.max(0, Math.min(49, Math.round(index)));
+  return `CN${vfo}0${padNumber(clamped, 3)};`;
+}
+
+export function buildSetDcsIndex(index: number, vfo: 0 | 1 = 0): string {
+  const clamped = Math.max(0, Math.min(103, Math.round(index)));
+  return `CN${vfo}1${padNumber(clamped, 3)};`;
+}
+
+export function buildSetVfoMemoryMode(mode: 'vfo' | 'memory', model: RadioModel): string {
+  if (model === 'FTX-1') {
+    // FTX-1 CAT Manual p.26: VM P1 P2 P2; 00=VFO, 11=Memory
+    return mode === 'memory' ? 'VM011;' : 'VM000;';
+  }
+  // FT-710 uses VM; to toggle between VFO and Memory
+  return 'VM;';
+}
+
+export function buildSelectMemoryChannel(channel: number, model: RadioModel): string {
+  const ch = Math.max(1, Math.min(99, Math.round(channel)));
+  if (model === 'FTX-1') {
+    // FTX-1 CAT Manual p.18: MC P1 P2(5 digits);
+    return `MC0${padNumber(ch, 5)};`;
+  }
+  // FT-710: MC P1(3 digits);
+  return `MC${padNumber(ch, 3)};`;
+}
+
+export function buildReadMemoryChannel(channel: number, model: RadioModel): string {
+  const ch = Math.max(1, Math.min(99, Math.round(channel)));
+  return model === 'FTX-1' ? `MR${padNumber(ch, 5)};` : `MR${padNumber(ch, 3)};`;
+}
+
+export function buildReadMemoryTag(channel: number, model: RadioModel): string {
+  const ch = Math.max(1, Math.min(99, Math.round(channel)));
+  return model === 'FTX-1' ? `MT${padNumber(ch, 5)};` : `MT${padNumber(ch, 3)};`;
+}
+
+export function buildWriteMemoryTag(channel: number, tag: string, model: RadioModel): string {
+  const ch = Math.max(1, Math.min(99, Math.round(channel)));
+  const cleanTag = tag
+    .replace(/[^A-Za-z0-9 \-./+]/g, ' ')
+    .slice(0, 12)
+    .padEnd(12, ' ');
+  return model === 'FTX-1'
+    ? `MT${padNumber(ch, 5)}${cleanTag};`
+    : `MT${padNumber(ch, 3)}${cleanTag};`;
+}
+
+export function buildWriteMemoryChannel(
+  channel: number,
+  frequencyHz: number,
+  mode: RadioModeCode,
+  toneMode: ToneMode,
+  shift: RepeaterShift,
+  model: RadioModel
+): string {
+  const ch = Math.max(1, Math.min(99, Math.round(channel)));
+  const freqStr = padNumber(clampFrequency(frequencyHz, model), 9);
+  // MR/MW P8 tone code: 0=OFF, 1=CTCSS ENC/DEC (TSQ), 2=CTCSS ENC, 3=DCS
+  const toneCode =
+    toneMode === 'tsq' ? '1' : toneMode === 'enc' ? '2' : toneMode === 'dcs' ? '3' : '0';
+  const shiftCode = shift === 'plus' ? '1' : shift === 'minus' ? '2' : '0';
+  const chStr = model === 'FTX-1' ? padNumber(ch, 5) : padNumber(ch, 3);
+  return `MW${chStr}${freqStr}+000000${mode}0${toneCode}00${shiftCode};`;
+}
+
+export function parseMemoryReadFrame(
+  frame: string,
+  model: RadioModel
+): MemoryChannel | null {
+  if (!frame.endsWith(';') || !frame.toUpperCase().startsWith('MR')) return null;
+  const args = frame.slice(2, -1);
+  // FTX-1: 5-digit ch + 9-digit freq + 5 clar + 1 rxClar + 1 txClar + 1 mode + 1 memFlag + 1 tone + 2 fixed + 1 shift = 27 chars
+  // FT-710: 3-digit ch + ... = 25 chars
+  const chLen = model === 'FTX-1' && args.length >= 27 ? 5 : 3;
+  if (args.length < chLen + 22) return null;
+
+  const chStr = args.slice(0, chLen);
+  const channel = parseInt(chStr, 10);
+  if (Number.isNaN(channel) || channel < 1 || channel > 99) return null;
+
+  const freqHz = parseInt(args.slice(chLen, chLen + 9), 10);
+  if (Number.isNaN(freqHz) || freqHz <= 0) {
+    return {
+      channel,
+      frequencyHz: 0,
+      mode: '4',
+      shift: 'simplex',
+      toneMode: 'off',
+      tag: '',
+      empty: true,
+    };
+  }
+
+  const modeChar = args[chLen + 16]?.toUpperCase() as RadioModeCode;
+  const mode: RadioModeCode = MODE_LABELS[modeChar] ? modeChar : '4';
+  const toneChar = args[chLen + 18];
+  const shiftChar = args[chLen + 21];
+
+  const toneMode: ToneMode =
+    toneChar === '1'
+      ? 'tsq'
+      : toneChar === '2'
+        ? 'enc'
+        : toneChar === '3'
+          ? 'dcs'
+          : 'off';
+  const shift: RepeaterShift =
+    shiftChar === '1' ? 'plus' : shiftChar === '2' ? 'minus' : 'simplex';
+
+  return {
+    channel,
+    frequencyHz: freqHz,
+    mode,
+    shift,
+    toneMode,
+    tag: '',
+    empty: false,
+  };
+}
+
+export function parseMemoryTagFrame(
+  frame: string,
+  model: RadioModel
+): { channel: number; tag: string } | null {
+  if (!frame.endsWith(';') || !frame.toUpperCase().startsWith('MT')) return null;
+  const args = frame.slice(2, -1);
+  const chLen = model === 'FTX-1' && args.length >= 5 ? 5 : 3;
+  if (args.length < chLen) return null;
+  const channel = parseInt(args.slice(0, chLen), 10);
+  if (Number.isNaN(channel) || channel < 1 || channel > 99) return null;
+  const tag = args.slice(chLen, chLen + 12).trim();
+  return { channel, tag };
+}
+
 export function rawSMeterToDbm(raw: number): number {
   // Approximate Yaesu S-meter curve: 0 -> -127 dBm (S0), 130 -> -73 dBm (S9), 255 -> -13 dBm (S9+60)
   if (raw <= 130) {
@@ -328,6 +551,78 @@ export function parseCatResponse(
       if (args.startsWith('030704') && args.length >= 7) {
         if (args[6] === '0') return { antennaPort: 1 };
         if (args[6] === '1') return { antennaPort: 2 };
+      }
+      // Repeater shift offset frequency readback (FTX-1: 010316-010319; FT-710: 010310-010311)
+      if (args.length >= 10) {
+        const menuCode = args.slice(0, 6);
+        const val = parseInt(args.slice(6, 10), 10);
+        if (!Number.isNaN(val)) {
+          if (menuCode === '010316' || menuCode === '010317' || menuCode === '010310' || menuCode === '010311') {
+            return { repeaterOffsetKHz: val };
+          }
+          if (menuCode === '010318' || menuCode === '010319') {
+            // Encoded in 10 kHz units (0060 -> 600 kHz, 0500 -> 5000 kHz)
+            return { repeaterOffsetKHz: val * 10 };
+          }
+        }
+      }
+      return null;
+    }
+    case 'OS': {
+      if (args.length >= 2 && args[0] === '0') {
+        const p2 = args[1];
+        if (p2 === '0') return { repeaterShift: 'simplex' };
+        if (p2 === '1') return { repeaterShift: 'plus' };
+        if (p2 === '2') return { repeaterShift: 'minus' };
+      }
+      return null;
+    }
+    case 'CT': {
+      if (args.length >= 2 && args[0] === '0') {
+        const p2 = args[1];
+        if (state.model === 'FTX-1') {
+          if (p2 === '0') return { toneMode: 'off' };
+          if (p2 === '1') return { toneMode: 'enc' };
+          if (p2 === '2') return { toneMode: 'tsq' };
+          if (p2 === '3') return { toneMode: 'dcs' };
+        } else {
+          if (p2 === '0') return { toneMode: 'off' };
+          if (p2 === '1') return { toneMode: 'tsq' };
+          if (p2 === '2') return { toneMode: 'enc' };
+        }
+      }
+      return null;
+    }
+    case 'CN': {
+      if (args.length >= 5 && args[0] === '0') {
+        const type = args[1];
+        const idx = parseInt(args.slice(2, 5), 10);
+        if (!Number.isNaN(idx)) {
+          if (type === '0' && idx >= 0 && idx <= 49) return { ctcssIndex: idx };
+          if (type === '1' && idx >= 0 && idx <= 103) return { dcsIndex: idx };
+        }
+      }
+      return null;
+    }
+    case 'VM': {
+      if (args.length >= 3 && args[0] === '0') {
+        const p2 = args.slice(1, 3);
+        return { vfoMemoryMode: p2 === '00' ? 'vfo' : 'memory' };
+      }
+      return null;
+    }
+    case 'MC': {
+      if (state.model === 'FTX-1' && args.length >= 6 && args[0] === '0') {
+        const ch = parseInt(args.slice(1, 6), 10);
+        if (!Number.isNaN(ch) && ch >= 1 && ch <= 99) {
+          return { memoryChannel: ch };
+        }
+      } else if (args.length >= 3) {
+        const ch = parseInt(args.slice(0, 3), 10);
+        if (!Number.isNaN(ch)) {
+          if (ch === 0) return { vfoMemoryMode: 'vfo' };
+          if (ch >= 1 && ch <= 99) return { memoryChannel: ch, vfoMemoryMode: 'memory' };
+        }
       }
       return null;
     }
