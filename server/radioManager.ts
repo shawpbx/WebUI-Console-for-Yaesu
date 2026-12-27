@@ -2,6 +2,7 @@ import { EventEmitter } from 'node:events';
 import { SerialPort } from 'serialport';
 import { AudioBridge } from './audioBridge.ts';
 import {
+  buildSetAntenna,
   buildSetAtu,
   buildSetDnr,
   buildSetFilterWidth,
@@ -75,6 +76,7 @@ export class RadioManager extends EventEmitter {
     return {
       profileId: profile.id,
       model: profile.model,
+      ftx1HeadType: profile.ftx1HeadType,
       transport: profile.transport,
       connected: false,
       radioId: isFtx1 ? '0840' : '0800',
@@ -103,6 +105,7 @@ export class RadioManager extends EventEmitter {
       attenuator: 0,
       agcMode: 4,
       atuState: 'off',
+      antennaPort: 1,
       afGain: 148,
       rfGain: 255,
       micGain: 45,
@@ -404,6 +407,7 @@ export class RadioManager extends EventEmitter {
       'GT0;',
       'AC;',
       ...(profile.model === 'FTX-1' ? ['RI0;'] : []),
+      ...(profile.model === 'FTX-1' && profile.ftx1HeadType === 'optima' ? ['EX030704;'] : []),
       'AG0;',
       'RG0;',
       'MG;',
@@ -450,12 +454,18 @@ export class RadioManager extends EventEmitter {
         this.enqueueCommand('MD0;', true);
         this.enqueueCommand('PC;', true);
         this.enqueueCommand('AC;', true);
+        if (this.state.model === 'FTX-1' && this.state.ftx1HeadType === 'optima') {
+          this.enqueueCommand('EX030704;', true);
+        }
       }
 
-      // Refresh VDD voltage and ATU state every ~4s
+      // Refresh VDD voltage, ATU state, and Optima HF antenna selection every ~4s
       if (this.pollTick % 24 === 0) {
         this.enqueueCommand('RM8;', true);
         this.enqueueCommand('AC;', true);
+        if (this.state.model === 'FTX-1' && this.state.ftx1HeadType === 'optima') {
+          this.enqueueCommand('EX030704;', true);
+        }
       }
     }, 150);
   }
@@ -593,6 +603,7 @@ export class RadioManager extends EventEmitter {
     }
 
     const wasTuning = this.state.atuState === 'tuning';
+    const prevHeadType = this.state.ftx1HeadType;
     const patch = parseCatResponse(frame, this.state);
     if (patch) {
       Object.assign(this.state, patch);
@@ -600,6 +611,13 @@ export class RadioManager extends EventEmitter {
       this.emitState();
       if (wasTuning && frame.startsWith('RI') && patch.atuState !== 'tuning') {
         this.enqueueCommand('AC;', true);
+      }
+      if (
+        this.state.model === 'FTX-1' &&
+        prevHeadType !== 'optima' &&
+        this.state.ftx1HeadType === 'optima'
+      ) {
+        this.enqueueCommand('EX030704;', true);
       }
     }
   }
@@ -808,6 +826,17 @@ export class RadioManager extends EventEmitter {
           this.enqueueCommand(cmd);
           this.scheduleAtuReadback(200);
         }
+        break;
+      }
+      case 'setAntenna': {
+        if (profile.model !== 'FTX-1' || this.state.ftx1HeadType !== 'optima') {
+          break;
+        }
+        const port = Number(payload.port) === 2 ? 2 : 1;
+        this.enqueueCommand(buildSetAntenna(port));
+        // Confirm active antenna and refresh per-antenna ATU state after relay settles
+        this.enqueueCommand('EX030704;');
+        this.scheduleAtuReadback(200);
         break;
       }
       case 'setSplit': {

@@ -163,6 +163,12 @@ export function buildSetAtu(
   return `AC${p1}${p2}${p3};`;
 }
 
+export function buildSetAntenna(port: 1 | 2): string {
+  // FTX-1 CAT Manual (2507-B) p.9 & Table 3 p.13:
+  // EX 03 (OPERATION SETTING) 07 (OPTION) 04 (HF ANT SELECT): 0 = ANT1, 1 = ANT2
+  return port === 2 ? 'EX0307041;' : 'EX0307040;';
+}
+
 export function rawSMeterToDbm(raw: number): number {
   // Approximate Yaesu S-meter curve: 0 -> -127 dBm (S0), 130 -> -73 dBm (S9), 255 -> -13 dBm (S9+60)
   if (raw <= 130) {
@@ -231,6 +237,7 @@ export function parseCatResponse(
           return {
             rfPowerWatts: watts,
             maxPowerWatts: head === '1' ? 10 : 100,
+            ftx1HeadType: head === '1' ? 'field' : 'optima',
           };
         }
       } else if (args.length === 3) {
@@ -290,6 +297,14 @@ export function parseCatResponse(
         if (p3 === '0') return { atuState: 'off' };
         if (p3 === '1') return { atuState: 'on' };
         if (p3 === '2' || p3 === '3') return { atuState: 'tuning' };
+      }
+      return null;
+    }
+    case 'EX': {
+      // FTX-1 Optima SPA-1 HF ANT SELECT: EX0307040; (ANT1) / EX0307041; (ANT2)
+      if (args.startsWith('030704') && args.length >= 7) {
+        if (args[6] === '0') return { antennaPort: 1 };
+        if (args[6] === '1') return { antennaPort: 2 };
       }
       return null;
     }

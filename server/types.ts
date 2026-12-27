@@ -79,6 +79,7 @@ export interface HardwareScanResult {
 export interface RadioState {
   profileId: string;
   model: RadioModel;
+  ftx1HeadType: 'field' | 'optima';
   transport: TransportMode;
   connected: boolean;
   radioId: string;
@@ -107,6 +108,7 @@ export interface RadioState {
   attenuator: 0 | 1 | 2 | 3; // RA0: 0=OFF, 1=ON/6dB, 2=12dB, 3=18dB
   agcMode: 0 | 1 | 2 | 3 | 4; // GT0: 0=OFF, 1=FAST, 2=MID, 3=SLOW, 4=AUTO
   atuState: 'off' | 'on' | 'tuning';
+  antennaPort: 1 | 2; // FTX-1 Optima SPA-1 HF ANT SELECT (EX030704)
   afGain: number; // 0-255 (radio AG0)
   rfGain: number; // 0-255 (radio RG0)
   micGain: number; // 0-100 (radio MG)

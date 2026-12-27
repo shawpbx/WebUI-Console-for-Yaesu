@@ -65,9 +65,15 @@ export const DspControlDeck: React.FC<DspControlDeckProps> = ({ state, onAction 
         </div>
       </div>
 
-      {/* RF Power + ATU Control */}
+      {/* RF Power + Optima Antenna Switch + ATU Control */}
       <div className="grid grid-cols-1 md:grid-cols-12 gap-5 pt-4 border-t border-[#1D2534]">
-        <div className="md:col-span-7">
+        <div
+          className={
+            state.model === 'FTX-1' && state.ftx1HeadType === 'optima'
+              ? 'md:col-span-5'
+              : 'md:col-span-7'
+          }
+        >
           <div className="flex items-center justify-between mb-2">
             <label htmlFor="rf-power-slider" className="text-xs font-semibold text-slate-300">
               RF Transmit Power
@@ -98,7 +104,43 @@ export const DspControlDeck: React.FC<DspControlDeckProps> = ({ state, onAction 
           </div>
         </div>
 
-        <div className="md:col-span-5 flex flex-col justify-between">
+        {state.model === 'FTX-1' && state.ftx1HeadType === 'optima' && (
+          <div className="md:col-span-3 flex flex-col justify-between">
+            <div className="flex items-center justify-between mb-2">
+              <span className="text-xs font-semibold text-slate-300">HF Antenna</span>
+              <span className="text-xs font-mono font-medium text-sky-300">
+                ANT {state.antennaPort}
+              </span>
+            </div>
+            <div className="grid grid-cols-2 gap-1.5">
+              {([1, 2] as const).map((port) => {
+                const active = state.antennaPort === port;
+                return (
+                  <button
+                    key={port}
+                    type="button"
+                    onClick={() => onAction('setAntenna', { port })}
+                    className={`py-2 px-2 text-xs font-mono font-semibold rounded border transition-colors whitespace-nowrap cursor-pointer ${
+                      active
+                        ? 'bg-sky-500/20 border-sky-400 text-sky-300'
+                        : 'bg-[#161C27] hover:bg-[#1E2736] border-[#242E40] text-slate-300'
+                    }`}
+                  >
+                    ANT {port}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        )}
+
+        <div
+          className={`${
+            state.model === 'FTX-1' && state.ftx1HeadType === 'optima'
+              ? 'md:col-span-4'
+              : 'md:col-span-5'
+          } flex flex-col justify-between`}
+        >
           <div className="flex items-center justify-between mb-2">
             <span className="text-xs font-semibold text-slate-300">Antenna Tuner (ATU)</span>
             <span

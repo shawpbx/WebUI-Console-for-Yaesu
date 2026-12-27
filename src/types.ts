@@ -76,6 +76,7 @@ export interface HardwareScanResult {
 export interface RadioState {
   profileId: string;
   model: RadioModel;
+  ftx1HeadType: 'field' | 'optima';
   transport: TransportMode;
   connected: boolean;
   radioId: string;
@@ -104,6 +105,7 @@ export interface RadioState {
   attenuator: 0 | 1 | 2 | 3;
   agcMode: 0 | 1 | 2 | 3 | 4;
   atuState: 'off' | 'on' | 'tuning';
+  antennaPort: 1 | 2;
   afGain: number;
   rfGain: number;
   micGain: number;

@@ -32,6 +32,7 @@ export class VirtualYaesuRig extends EventEmitter {
   private attenuator: 0 | 1 | 2 | 3 = 0;
   private agc: 0 | 1 | 2 | 3 | 4 = 4;
   private atuState: 0 | 1 | 2 | 3 = 1;
+  private antennaPort: 1 | 2 = 1;
   private afGain = 148;
   private rfGain = 255;
   private micGain = 45;
@@ -252,6 +253,20 @@ export class VirtualYaesuRig extends EventEmitter {
         const tx = this.txActive ? '1' : '0';
         const tuning = this.atuState === 3 || this.atuState === 2 ? '1' : '0';
         respond(`RI000${tx}0${tuning}00;`);
+        break;
+      }
+      case 'EX': {
+        if (args === '030704') {
+          respond(`EX030704${this.antennaPort === 2 ? '1' : '0'};`);
+        } else if (args.startsWith('030704') && args.length >= 7) {
+          const val = args[6];
+          if (val === '0' || val === '1') {
+            this.antennaPort = val === '1' ? 2 : 1;
+            if (this.aiEnabled) {
+              respond(`EX030704${val};`);
+            }
+          }
+        }
         break;
       }
       case 'SH':
