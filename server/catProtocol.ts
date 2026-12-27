@@ -149,16 +149,18 @@ export function buildSetDnr(level: number, model: RadioModel, vfo: 0 | 1 = 0): s
 
 export function buildSetAtu(
   action: 'off' | 'on' | 'tune',
-  model: RadioModel
+  _model: RadioModel,
+  prefix = '00',
+  tuneCode: '2' | '3' = '3'
 ): string {
-  if (model === 'FTX-1') {
-    // FTX-1 CAT Manual p.6: AC P1 P2 P3; (0=OFF, 1=ON, 3=Tuning Start)
-    const p3 = action === 'off' ? '0' : action === 'on' ? '1' : '3';
-    return `AC00${p3};`;
-  }
-  // FT-710: AC000=OFF, AC001=ON, AC002=Start Tune
-  const p3 = action === 'off' ? '0' : action === 'on' ? '1' : '2';
-  return `AC00${p3};`;
+  // Both Yaesu FTX-1 (CAT Manual 2507-B p.6) and FT-710 use AC P1 P2 P3;
+  // P1: 0=Internal ATU (Optima/FT-710), 1=External ATU (FC-80/FC-40)
+  // P2: 0=Antenna Tuner, 2=ATAS
+  // P3: 0=OFF/Tuning Stop, 1=ON, 3=Tuning Start (2 fallback for legacy firmware)
+  const p1 = prefix[0] === '1' ? '1' : '0';
+  const p2 = prefix[1] === '2' ? '2' : '0';
+  const p3 = action === 'off' ? '0' : action === 'on' ? '1' : tuneCode;
+  return `AC${p1}${p2}${p3};`;
 }
 
 export function rawSMeterToDbm(raw: number): number {
@@ -449,7 +451,11 @@ export function parseCatResponse(
         return {
           hiSwr,
           txActive: tx,
-          ...(tuning ? { atuState: 'tuning' as const } : {}),
+          ...(tuning
+            ? { atuState: 'tuning' as const }
+            : state.atuState === 'tuning'
+              ? { atuState: 'on' as const }
+              : {}),
         };
       }
       return null;

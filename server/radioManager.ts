@@ -37,6 +37,12 @@ export class RadioManager extends EventEmitter {
   private pttOwnerClientId: string | null = null;
   private lastHeartbeatMs = Date.now();
   private catLog: CatLogEntry[] = [];
+  private atuPrefix = '00';
+  private atuPrefixLearned = false;
+  private pendingAtuFallbacks: string[] = [];
+  private lastAtuSendTs = 0;
+  private atuReadbackTimer: ReturnType<typeof setTimeout> | null = null;
+  private atuTuneStepTimer: ReturnType<typeof setTimeout> | null = null;
   public readonly audioBridge: AudioBridge;
 
   constructor() {
@@ -96,7 +102,7 @@ export class RadioManager extends EventEmitter {
       preamp: 1,
       attenuator: 0,
       agcMode: 4,
-      atuState: 'on',
+      atuState: 'off',
       afGain: 148,
       rfGain: 255,
       micGain: 45,
@@ -189,6 +195,9 @@ export class RadioManager extends EventEmitter {
     await this.disconnectActive('Switching active transceiver');
 
     this.activeProfileId = profile.id;
+    this.atuPrefix = profile.model === 'FTX-1' && profile.ftx1HeadType === 'field' ? '10' : '00';
+    this.atuPrefixLearned = false;
+    this.pendingAtuFallbacks = [];
     this.state = this.createInitialState(profile);
     this.pushCatLog('SYS', `Activating ${profile.name} (${profile.model} · ${profile.transport.toUpperCase()})`);
 
@@ -339,6 +348,15 @@ export class RadioManager extends EventEmitter {
       clearInterval(this.pollTimer);
       this.pollTimer = null;
     }
+    if (this.atuReadbackTimer) {
+      clearTimeout(this.atuReadbackTimer);
+      this.atuReadbackTimer = null;
+    }
+    if (this.atuTuneStepTimer) {
+      clearTimeout(this.atuTuneStepTimer);
+      this.atuTuneStepTimer = null;
+    }
+    this.pendingAtuFallbacks = [];
     this.commandQueue = [];
     this.serialRxBuf = '';
 
@@ -385,6 +403,7 @@ export class RadioManager extends EventEmitter {
       'RA0;',
       'GT0;',
       'AC;',
+      ...(profile.model === 'FTX-1' ? ['RI0;'] : []),
       'AG0;',
       'RG0;',
       'MG;',
@@ -416,17 +435,27 @@ export class RadioManager extends EventEmitter {
         this.enqueueCommand('SM0;', true); // S-Meter
       }
 
-      // If AI1; is disabled, poll core VFO/mode state periodically
+      // While ATU is actively tuning, poll AC; (and RI0; on FTX-1) so UI clears tuning as soon as done
+      if (this.state.atuState === 'tuning' && this.pollTick % 3 === 0) {
+        this.enqueueCommand('AC;', true);
+        if (this.state.model === 'FTX-1') {
+          this.enqueueCommand('RI0;', true);
+        }
+      }
+
+      // If AI1; is disabled, poll core VFO/mode/ATU state periodically
       if (!this.state.aiEnabled && this.pollTick % 4 === 0) {
         this.enqueueCommand('FA;', true);
         this.enqueueCommand('FB;', true);
         this.enqueueCommand('MD0;', true);
         this.enqueueCommand('PC;', true);
+        this.enqueueCommand('AC;', true);
       }
 
-      // Refresh VDD voltage every ~4s
+      // Refresh VDD voltage and ATU state every ~4s
       if (this.pollTick % 24 === 0) {
         this.enqueueCommand('RM8;', true);
+        this.enqueueCommand('AC;', true);
       }
     }, 150);
   }
@@ -525,7 +554,7 @@ export class RadioManager extends EventEmitter {
     while (idx !== -1) {
       const frame = this.serialRxBuf.slice(0, idx + 1).trim();
       this.serialRxBuf = this.serialRxBuf.slice(idx + 1);
-      if (frame.length >= 3) {
+      if (frame.length >= 2) {
         this.handleCatFrame(frame);
       }
       idx = this.serialRxBuf.indexOf(';');
@@ -540,12 +569,53 @@ export class RadioManager extends EventEmitter {
     if (!isMeter) {
       this.pushCatLog('RX', frame);
     }
+
+    // Handle ?; rejection fallback for ATU commands (e.g. P1=0 vs P1=1 or P3=3 vs P3=2)
+    if (frame === '?;') {
+      if (Date.now() - this.lastAtuSendTs < 600 && this.pendingAtuFallbacks.length > 0) {
+        const nextCmd = this.pendingAtuFallbacks.shift()!;
+        this.lastAtuSendTs = Date.now();
+        this.pushCatLog('SYS', `ATU command rejected (?;), trying fallback ${nextCmd}`);
+        this.enqueueCommand(nextCmd);
+        this.scheduleAtuReadback(250);
+      }
+      return;
+    }
+
+    // Learn exact P1/P2 prefix from radio's AC answer (e.g. AC001;, AC101;, AC020;)
+    if (frame.startsWith('AC') && frame.length >= 6) {
+      const p1 = frame[2];
+      const p2 = frame[3];
+      if ((p1 === '0' || p1 === '1') && (p2 === '0' || p2 === '2')) {
+        this.atuPrefix = `${p1}${p2}`;
+        this.atuPrefixLearned = true;
+      }
+    }
+
+    const wasTuning = this.state.atuState === 'tuning';
     const patch = parseCatResponse(frame, this.state);
     if (patch) {
       Object.assign(this.state, patch);
       this.audioBridge.updateSynthHints(this.state.vfoAHz, this.state.dnrLevel);
       this.emitState();
+      if (wasTuning && frame.startsWith('RI') && patch.atuState !== 'tuning') {
+        this.enqueueCommand('AC;', true);
+      }
     }
+  }
+
+  private scheduleAtuReadback(delayMs = 220): void {
+    if (this.atuReadbackTimer) {
+      clearTimeout(this.atuReadbackTimer);
+    }
+    this.atuReadbackTimer = setTimeout(() => {
+      this.atuReadbackTimer = null;
+      if (!this.state.connected) return;
+      this.enqueueCommand('AC;', true);
+      if (this.state.model === 'FTX-1') {
+        this.enqueueCommand('RI0;', true);
+      }
+    }, delayMs);
   }
 
   private emitState(): void {
@@ -686,10 +756,58 @@ export class RadioManager extends EventEmitter {
         break;
       }
       case 'setAtu': {
-        const mode = payload.mode === 'off' || payload.mode === 'on' || payload.mode === 'tune'
+        const requested = payload.mode === 'off' || payload.mode === 'on' || payload.mode === 'tune'
           ? payload.mode
           : 'tune';
-        this.enqueueCommand(buildSetAtu(mode, profile.model));
+        // Clicking ATU Tune while already tuning stops the tune cycle cleanly
+        const effectiveMode =
+          requested === 'tune' && this.state.atuState === 'tuning' ? 'off' : requested;
+
+        if (this.atuTuneStepTimer) {
+          clearTimeout(this.atuTuneStepTimer);
+          this.atuTuneStepTimer = null;
+        }
+
+        const primaryPrefix = this.atuPrefix;
+        const altPrefix = `${primaryPrefix[0] === '0' ? '1' : '0'}${primaryPrefix[1]}`;
+
+        if (effectiveMode === 'tune') {
+          const tunePrimary = buildSetAtu('tune', profile.model, primaryPrefix, '3');
+          this.pendingAtuFallbacks = [
+            buildSetAtu('tune', profile.model, primaryPrefix, '2'),
+            ...(profile.model === 'FTX-1'
+              ? [
+                  buildSetAtu('tune', profile.model, altPrefix, '3'),
+                  buildSetAtu('tune', profile.model, altPrefix, '2'),
+                ]
+              : []),
+          ];
+
+          // Yaesu transceivers require the ATU to be ON before accepting a Tune Start command
+          if (this.state.atuState === 'off' && primaryPrefix[1] === '0') {
+            this.lastAtuSendTs = Date.now();
+            this.enqueueCommand(buildSetAtu('on', profile.model, primaryPrefix));
+            this.atuTuneStepTimer = setTimeout(() => {
+              this.atuTuneStepTimer = null;
+              this.lastAtuSendTs = Date.now();
+              this.enqueueCommand(tunePrimary);
+              this.scheduleAtuReadback(300);
+            }, 180);
+          } else {
+            this.lastAtuSendTs = Date.now();
+            this.enqueueCommand(tunePrimary);
+            this.scheduleAtuReadback(300);
+          }
+        } else {
+          const cmd = buildSetAtu(effectiveMode, profile.model, primaryPrefix);
+          this.pendingAtuFallbacks =
+            profile.model === 'FTX-1'
+              ? [buildSetAtu(effectiveMode, profile.model, altPrefix)]
+              : [];
+          this.lastAtuSendTs = Date.now();
+          this.enqueueCommand(cmd);
+          this.scheduleAtuReadback(200);
+        }
         break;
       }
       case 'setSplit': {

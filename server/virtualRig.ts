@@ -216,30 +216,44 @@ export class VirtualYaesuRig extends EventEmitter {
           respond(`TX${this.txActive ? '1' : '0'};`);
         }
         break;
-      case 'AC':
+      case 'AC': {
+        const prefix =
+          args.length >= 2 && (args[0] === '0' || args[0] === '1') && (args[1] === '0' || args[1] === '2')
+            ? args.slice(0, 2)
+            : this.profile.model === 'FTX-1' && this.profile.ftx1HeadType === 'field'
+              ? '10'
+              : '00';
         if (args === '') {
-          respond(`AC00${this.atuState};`);
+          respond(`AC${prefix}${this.atuState};`);
         } else if (args.length >= 3) {
           const p3 = parseInt(args[2], 10);
           if (p3 === 0 || p3 === 1) {
             if (this.tuneTimer) clearTimeout(this.tuneTimer);
             this.atuState = p3;
-            respond(`AC00${this.atuState};`);
+            this.txActive = false;
+            respond(`AC${prefix}${this.atuState};`);
           } else if (p3 === 2 || p3 === 3) {
-            this.atuState = this.profile.model === 'FTX-1' ? 3 : 2;
+            this.atuState = 3;
             this.txActive = true;
-            respond(`AC00${this.atuState};`);
+            respond(`AC${prefix}${this.atuState};`);
             respond('TX1;');
             if (this.tuneTimer) clearTimeout(this.tuneTimer);
             this.tuneTimer = setTimeout(() => {
               this.atuState = 1;
               this.txActive = false;
-              respond('AC001;');
+              respond(`AC${prefix}1;`);
               respond('TX0;');
             }, 1800);
           }
         }
         break;
+      }
+      case 'RI': {
+        const tx = this.txActive ? '1' : '0';
+        const tuning = this.atuState === 3 || this.atuState === 2 ? '1' : '0';
+        respond(`RI000${tx}0${tuning}00;`);
+        break;
+      }
       case 'SH':
         if (args.length === 1) {
           respond(`SH${args}0${padNumber(this.filterCode, 2)};`);

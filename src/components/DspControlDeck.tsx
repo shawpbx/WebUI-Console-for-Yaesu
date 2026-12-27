@@ -124,25 +124,26 @@ export const DspControlDeck: React.FC<DspControlDeckProps> = ({ state, onAction 
                 onAction('setAtu', { mode: state.atuState === 'off' ? 'on' : 'off' })
               }
               className={`col-span-1 py-2 px-2 text-xs font-semibold rounded border transition-colors whitespace-nowrap cursor-pointer ${
-                state.atuState === 'on'
+                state.atuState === 'on' || state.atuState === 'tuning'
                   ? 'bg-emerald-500/20 border-emerald-400 text-emerald-300'
                   : 'bg-[#161C27] hover:bg-[#1E2736] border-[#242E40] text-slate-300'
               }`}
             >
-              {state.atuState === 'on' ? 'ATU On' : 'ATU Off'}
+              {state.atuState === 'off' ? 'ATU Off' : 'ATU On'}
             </button>
             <button
               type="button"
-              onClick={() => onAction('setAtu', { mode: 'tune' })}
-              disabled={state.atuState === 'tuning'}
+              onClick={() =>
+                onAction('setAtu', { mode: state.atuState === 'tuning' ? 'off' : 'tune' })
+              }
               className={`col-span-2 flex items-center justify-center gap-1.5 py-2 px-3 text-xs font-semibold rounded border transition-colors whitespace-nowrap cursor-pointer ${
                 state.atuState === 'tuning'
                   ? 'bg-amber-500/25 border-amber-400 text-amber-200'
                   : 'bg-[#161C27] hover:bg-amber-500/15 border-[#242E40] hover:border-amber-400/60 text-amber-300'
               }`}
             >
-              <Zap className="w-3.5 h-3.5" />
-              {state.atuState === 'tuning' ? 'Tuning Match...' : 'ATU Tune'}
+              <Zap className={`w-3.5 h-3.5 ${state.atuState === 'tuning' ? 'animate-pulse' : ''}`} />
+              {state.atuState === 'tuning' ? 'Stop Tune' : 'ATU Tune'}
             </button>
           </div>
         </div>
