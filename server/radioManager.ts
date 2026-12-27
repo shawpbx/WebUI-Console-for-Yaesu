@@ -153,11 +153,18 @@ export class RadioManager extends EventEmitter {
     const updated = validateProfilePatch(this.profiles[idx], patch);
     this.profiles[idx] = updated;
     await saveProfiles(this.profiles);
+    this.emit('profiles', this.profiles);
 
     if (id === this.activeProfileId) {
-      await this.selectProfile(id);
-    } else {
-      this.emit('profiles', this.profiles);
+      // Reconnect active transceiver asynchronously so slow/stalled USB serial opens
+      // never block or time out the HTTP profile-save response.
+      void this.selectProfile(id).catch((err) => {
+        const msg = err instanceof Error ? err.message : String(err);
+        this.state.connected = false;
+        this.state.lastError = `Reconnect error: ${msg}`;
+        this.pushCatLog('SYS', this.state.lastError);
+        this.emitState();
+      });
     }
     return updated;
   }
@@ -194,6 +201,7 @@ export class RadioManager extends EventEmitter {
   private async openPortWithRetry(port: SerialPort, attempts = 2): Promise<void> {
     let lastErr: unknown;
     for (let i = 0; i < attempts; i++) {
+      const startedAt = Date.now();
       try {
         await new Promise<void>((resolve, reject) => {
           port.open((err) => (err ? reject(err) : resolve()));
@@ -201,8 +209,10 @@ export class RadioManager extends EventEmitter {
         return;
       } catch (err) {
         lastErr = err;
+        const elapsedMs = Date.now() - startedAt;
         const msg = err instanceof Error ? err.message : String(err);
-        if (i + 1 < attempts && msg.toLowerCase().includes('input/output error')) {
+        // Only retry fast transient EIO errors; skip retry if kernel already blocked >2.5s (USB -110 timeout)
+        if (i + 1 < attempts && elapsedMs < 2500 && msg.toLowerCase().includes('input/output error')) {
           await new Promise((r) => setTimeout(r, 350));
           continue;
         }
@@ -214,7 +224,7 @@ export class RadioManager extends EventEmitter {
 
   private async openSerialTransport(profile: RadioProfile): Promise<void> {
     try {
-      this.enhancedSerial = new SerialPort({
+      const enhanced = new SerialPort({
         path: profile.enhancedPort,
         baudRate: profile.baudRate,
         dataBits: 8,
@@ -224,30 +234,34 @@ export class RadioManager extends EventEmitter {
         autoOpen: false,
       });
 
-      await this.openPortWithRetry(this.enhancedSerial, 2);
-
-      this.enhancedSerial.on('data', (chunk: Buffer) => {
-        this.handleIncomingSerialText(chunk.toString('ascii'));
-      });
-
-      this.enhancedSerial.on('error', (err) => {
+      // Attach listeners BEFORE opening so async SerialPort errors can never crash Node
+      enhanced.on('error', (err) => {
+        if (this.enhancedSerial !== enhanced) return;
         this.state.lastError = `Enhanced CAT port error: ${err.message}`;
         this.state.connected = false;
         this.pushCatLog('SYS', this.state.lastError);
         this.emitState();
       });
 
-      this.enhancedSerial.on('close', () => {
-        if (this.activeProfileId === profile.id && profile.transport === 'serial') {
+      enhanced.on('data', (chunk: Buffer) => {
+        if (this.enhancedSerial !== enhanced) return;
+        this.handleIncomingSerialText(chunk.toString('ascii'));
+      });
+
+      enhanced.on('close', () => {
+        if (this.enhancedSerial === enhanced && this.activeProfileId === profile.id && profile.transport === 'serial') {
           this.state.connected = false;
           this.emitState();
         }
       });
 
+      this.enhancedSerial = enhanced;
+      await this.openPortWithRetry(enhanced, 2);
+
       // Open optional Standard port (CAT-2) for hardware RTS/DTR PTT/CW keying
       if (profile.standardPort && (profile.pttKeyingPin !== 'OFF' || profile.cwKeyingPin !== 'OFF')) {
         try {
-          this.standardSerial = new SerialPort({
+          const standard = new SerialPort({
             path: profile.standardPort,
             baudRate: 4800,
             dataBits: 8,
@@ -256,9 +270,25 @@ export class RadioManager extends EventEmitter {
             hupcl: false,
             autoOpen: false,
           });
-          await this.openPortWithRetry(this.standardSerial, 2);
-          // Ensure keying lines start unasserted (safe RX)
-          this.standardSerial.set({ rts: false, dtr: false });
+
+          // Always attach an error handler on Standard port so cp210x ioctl errors never crash Node
+          standard.on('error', (stdErr) => {
+            if (this.standardSerial !== standard) return;
+            this.pushCatLog('SYS', `Standard keying port error (${stdErr.message}); using CAT TX; fallback`);
+          });
+
+          this.standardSerial = standard;
+          await this.openPortWithRetry(standard, 2);
+
+          // Ensure keying lines start unasserted (safe RX) with error-safe callback
+          await new Promise<void>((resolve) => {
+            standard.set({ rts: false, dtr: false }, (setErr) => {
+              if (setErr) {
+                this.pushCatLog('SYS', `Standard port RTS/DTR init warning: ${setErr.message}`);
+              }
+              resolve();
+            });
+          });
         } catch (stdErr) {
           const msg = stdErr instanceof Error ? stdErr.message : String(stdErr);
           this.pushCatLog('SYS', `Standard keying port unavailable (${msg}); using CAT TX; fallback`);
@@ -429,9 +459,13 @@ export class RadioManager extends EventEmitter {
     const profile = this.getActiveProfile();
     if (!this.standardSerial || !this.standardSerial.isOpen) return;
     if (profile.pttKeyingPin === 'RTS') {
-      this.standardSerial.set({ rts: keyDown });
+      this.standardSerial.set({ rts: keyDown }, (err) => {
+        if (err) this.pushCatLog('SYS', `RTS keying error: ${err.message}`);
+      });
     } else if (profile.pttKeyingPin === 'DTR') {
-      this.standardSerial.set({ dtr: keyDown });
+      this.standardSerial.set({ dtr: keyDown }, (err) => {
+        if (err) this.pushCatLog('SYS', `DTR keying error: ${err.message}`);
+      });
     }
   }
 
@@ -467,7 +501,14 @@ export class RadioManager extends EventEmitter {
     if (this.virtualRig) {
       this.virtualRig.write(frame);
     } else if (this.enhancedSerial && this.enhancedSerial.isOpen) {
-      this.enhancedSerial.write(frame, 'ascii');
+      this.enhancedSerial.write(frame, 'ascii', (err) => {
+        if (err) {
+          this.state.lastError = `CAT write error: ${err.message}`;
+          this.state.connected = false;
+          this.pushCatLog('SYS', this.state.lastError);
+          this.emitState();
+        }
+      });
     }
   }
 

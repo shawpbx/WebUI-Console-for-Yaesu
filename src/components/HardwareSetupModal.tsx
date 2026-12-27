@@ -54,6 +54,7 @@ export const HardwareSetupModal: React.FC<HardwareSetupModalProps> = ({
   const [scanning, setScanning] = useState(false);
   const [saving, setSaving] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
+  const [messageIsError, setMessageIsError] = useState(false);
   const [installScript, setInstallScript] = useState<string>('');
   const [copiedScript, setCopiedScript] = useState(false);
   const [updateStatus, setUpdateStatus] = useState<UpdateStatus | null>(null);
@@ -181,6 +182,7 @@ export const HardwareSetupModal: React.FC<HardwareSetupModalProps> = ({
   const saveProfile = async (profileToSave: RadioProfile) => {
     setSaving(true);
     setMessage(null);
+    setMessageIsError(false);
     try {
       const res = await fetch(`/api/profiles/${encodeURIComponent(profileToSave.id)}`, {
         method: 'PUT',
@@ -190,16 +192,32 @@ export const HardwareSetupModal: React.FC<HardwareSetupModalProps> = ({
         },
         body: JSON.stringify(profileToSave),
       });
-      const data = await res.json();
+      const rawText = await res.text();
+      let data: { error?: string; profile?: RadioProfile; profiles?: RadioProfile[] } = {};
+      try {
+        data = rawText ? JSON.parse(rawText) : {};
+      } catch {
+        // Non-JSON response body (e.g., proxy or restart page)
+      }
       if (!res.ok) {
-        setMessage(data.error || 'Could not save profile');
+        setMessageIsError(true);
+        if (res.status === 401) {
+          setMessage('Session expired — please refresh and sign in again.');
+        } else {
+          setMessage(data.error || `Could not save profile (HTTP ${res.status}).`);
+        }
         return;
       }
       setDraft(data.profile ?? profileToSave);
-      onProfilesUpdated(data.profiles);
+      if (data.profiles) {
+        onProfilesUpdated(data.profiles);
+      }
+      setMessageIsError(false);
       setMessage(`Saved ${profileToSave.name}.`);
-    } catch {
-      setMessage('Network error saving profile.');
+    } catch (err) {
+      setMessageIsError(true);
+      const detail = err instanceof Error ? err.message : 'Server unreachable';
+      setMessage(`Network error saving profile (${detail}).`);
     } finally {
       setSaving(false);
     }
@@ -502,7 +520,11 @@ export const HardwareSetupModal: React.FC<HardwareSetupModalProps> = ({
                 </label>
 
                 <div className="flex items-center gap-3">
-                  {message && <span className="text-xs text-emerald-400">{message}</span>}
+                  {message && (
+                    <span className={`text-xs ${messageIsError ? 'text-rose-400' : 'text-emerald-400'}`}>
+                      {message}
+                    </span>
+                  )}
                   <button
                     type="button"
                     onClick={handleSave}
