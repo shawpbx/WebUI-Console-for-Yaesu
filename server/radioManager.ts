@@ -11,6 +11,7 @@ import {
   buildSetIfShift,
   buildSetMode,
   buildSetPower,
+  buildSetPowerSwitch,
   getFilterWidthLabel,
   padNumber,
   parseCatResponse,
@@ -44,6 +45,10 @@ export class RadioManager extends EventEmitter {
   private lastAtuSendTs = 0;
   private atuReadbackTimer: ReturnType<typeof setTimeout> | null = null;
   private atuTuneStepTimer: ReturnType<typeof setTimeout> | null = null;
+  private powerWakeTimer: ReturnType<typeof setTimeout> | null = null;
+  private txStartedAtMs: number | null = null;
+  private lastActivityMs = Date.now();
+  private lastAutoOffBroadcastSec: number | null = null;
   public readonly audioBridge: AudioBridge;
 
   constructor() {
@@ -73,12 +78,23 @@ export class RadioManager extends EventEmitter {
   private createInitialState(profile: RadioProfile): RadioState {
     const isFtx1 = profile.model === 'FTX-1';
     const maxW = isFtx1 && profile.ftx1HeadType === 'field' ? 10 : 100;
+    const autoOffMin =
+      typeof profile.autoPowerOffMinutes === 'number' && profile.autoPowerOffMinutes > 0
+        ? Math.min(480, Math.round(profile.autoPowerOffMinutes))
+        : 0;
+    const txTotSec =
+      typeof profile.txTimeoutSec === 'number'
+        ? profile.txTimeoutSec <= 0
+          ? 0
+          : Math.max(10, Math.min(600, Math.round(profile.txTimeoutSec)))
+        : 180;
     return {
       profileId: profile.id,
       model: profile.model,
       ftx1HeadType: profile.ftx1HeadType,
       transport: profile.transport,
       connected: false,
+      powerOn: true,
       radioId: isFtx1 ? '0840' : '0800',
       firmwareVersion: isFtx1 ? '01.12' : '01.09',
       aiEnabled: profile.autoInformation,
@@ -123,6 +139,12 @@ export class RadioManager extends EventEmitter {
       alcRaw: 0,
       vddVolts: 13.8,
       pttWatchdogTripped: false,
+      txTimeoutSec: txTotSec,
+      txElapsedSec: 0,
+      txTimeoutTripped: false,
+      autoPowerOffMinutes: autoOffMin,
+      autoPowerOffRemainingSec: autoOffMin > 0 ? autoOffMin * 60 : null,
+      autoPowerOffTriggered: false,
       lastHeartbeatAgeMs: 0,
       audioActive: false,
       audioBackend: 'idle',
@@ -201,6 +223,9 @@ export class RadioManager extends EventEmitter {
     this.atuPrefix = profile.model === 'FTX-1' && profile.ftx1HeadType === 'field' ? '10' : '00';
     this.atuPrefixLearned = false;
     this.pendingAtuFallbacks = [];
+    this.txStartedAtMs = null;
+    this.lastActivityMs = Date.now();
+    this.lastAutoOffBroadcastSec = null;
     this.state = this.createInitialState(profile);
     this.pushCatLog('SYS', `Activating ${profile.name} (${profile.model} · ${profile.transport.toUpperCase()})`);
 
@@ -359,6 +384,12 @@ export class RadioManager extends EventEmitter {
       clearTimeout(this.atuTuneStepTimer);
       this.atuTuneStepTimer = null;
     }
+    if (this.powerWakeTimer) {
+      clearTimeout(this.powerWakeTimer);
+      this.powerWakeTimer = null;
+    }
+    this.txStartedAtMs = null;
+    this.lastAutoOffBroadcastSec = null;
     this.pendingAtuFallbacks = [];
     this.commandQueue = [];
     this.serialRxBuf = '';
@@ -384,6 +415,7 @@ export class RadioManager extends EventEmitter {
 
   private enqueueInitialSync(profile: RadioProfile): void {
     const cmds = [
+      'PS;',
       'ID;',
       'VE0;',
       profile.autoInformation ? 'AI1;' : 'AI0;',
@@ -429,7 +461,7 @@ export class RadioManager extends EventEmitter {
     }, 28);
 
     this.pollTimer = setInterval(() => {
-      if (!this.state.connected) return;
+      if (!this.state.connected || !this.state.powerOn) return;
       this.pollTick++;
       if (this.state.txActive) {
         this.enqueueCommand('RM5;', true); // PO
@@ -472,15 +504,148 @@ export class RadioManager extends EventEmitter {
 
   private startWatchdog(): void {
     this.watchdogTimer = setInterval(() => {
-      if (!this.state.txActive && !this.state.moxActive) return;
-      const age = Date.now() - this.lastHeartbeatMs;
-      if (age > PTT_WATCHDOG_TIMEOUT_MS) {
-        this.forceEmergencyUnkey(`Dead-man's switch triggered (heartbeat silent for ${age} ms)`);
-        this.state.pttWatchdogTripped = true;
-        this.emit('watchdog', { ageMs: age });
+      if (!this.state) return;
+      const now = Date.now();
+
+      // 1. Dead-man's switch (WebSocket heartbeat timeout during TX)
+      if (this.state.txActive || this.state.moxActive) {
+        const age = now - this.lastHeartbeatMs;
+        if (age > PTT_WATCHDOG_TIMEOUT_MS) {
+          this.forceEmergencyUnkey(`Dead-man's switch triggered (heartbeat silent for ${age} ms)`);
+          this.state.pttWatchdogTripped = true;
+          this.emit('watchdog', { ageMs: age });
+          this.emitState();
+        }
+      }
+
+      // 2. Transmit Time-Out Timer (TOT)
+      if (this.state.txActive && this.state.atuState !== 'tuning') {
+        if (this.txStartedAtMs === null) {
+          this.txStartedAtMs = now;
+        }
+        const elapsedMs = now - this.txStartedAtMs;
+        const elapsedSec = Math.floor(elapsedMs / 1000);
+        if (this.state.txTimeoutSec > 0 && elapsedMs >= this.state.txTimeoutSec * 1000) {
+          this.forceEmergencyUnkey(`Transmit Time-Out Timer reached (${this.state.txTimeoutSec}s)`);
+          this.state.txTimeoutTripped = true;
+          this.txStartedAtMs = null;
+          this.state.txElapsedSec = 0;
+          this.emitState();
+        } else if (elapsedSec !== this.state.txElapsedSec) {
+          this.state.txElapsedSec = elapsedSec;
+          this.emitState();
+        }
+      } else if (this.txStartedAtMs !== null || this.state.txElapsedSec !== 0) {
+        this.txStartedAtMs = null;
+        this.state.txElapsedSec = 0;
+        this.emitState();
+      }
+
+      // 3. Walk-away Auto Power-Off Timer (inactivity countdown)
+      if (this.state.connected && this.state.powerOn && this.state.autoPowerOffMinutes > 0) {
+        if (this.state.txActive || this.state.moxActive || this.state.atuState === 'tuning') {
+          this.lastActivityMs = now;
+        }
+        const totalMs = this.state.autoPowerOffMinutes * 60_000;
+        const remainingSec = Math.max(0, Math.ceil((totalMs - (now - this.lastActivityMs)) / 1000));
+        if (remainingSec <= 0) {
+          this.powerOffRadio('Walk-away auto power-off timer expired', true);
+        } else if (remainingSec !== this.lastAutoOffBroadcastSec) {
+          this.lastAutoOffBroadcastSec = remainingSec;
+          this.state.autoPowerOffRemainingSec = remainingSec;
+          this.emitState();
+        }
+      } else if (this.state.autoPowerOffRemainingSec !== null) {
+        this.lastAutoOffBroadcastSec = null;
+        this.state.autoPowerOffRemainingSec = null;
         this.emitState();
       }
     }, 150);
+  }
+
+  private powerOffRadio(reason: string, fromAutoTimer = false): void {
+    if (this.powerWakeTimer) {
+      clearTimeout(this.powerWakeTimer);
+      this.powerWakeTimer = null;
+    }
+    if (this.atuReadbackTimer) {
+      clearTimeout(this.atuReadbackTimer);
+      this.atuReadbackTimer = null;
+    }
+    if (this.atuTuneStepTimer) {
+      clearTimeout(this.atuTuneStepTimer);
+      this.atuTuneStepTimer = null;
+    }
+    if (this.state.txActive || this.state.moxActive) {
+      this.forceEmergencyUnkey(reason);
+    }
+    this.audioBridge.stop();
+    this.commandQueue = [];
+    this.pendingAtuFallbacks = [];
+    this.txStartedAtMs = null;
+    this.state.txElapsedSec = 0;
+    this.state.txActive = false;
+    this.state.moxActive = false;
+    this.state.poMeterRaw = 0;
+    this.state.poWatts = 0;
+    this.state.swrRaw = 0;
+    this.state.swrRatio = 1.0;
+    this.state.alcRaw = 0;
+    this.state.powerOn = false;
+    this.state.autoPowerOffRemainingSec = null;
+    this.lastAutoOffBroadcastSec = null;
+    this.state.autoPowerOffTriggered = fromAutoTimer;
+
+    this.pushCatLog('SYS', `POWER OFF: ${reason}`);
+    this.writeRawImmediate(buildSetPowerSwitch(false));
+    this.emitState();
+  }
+
+  private powerOnRadio(): void {
+    if (this.powerWakeTimer) {
+      clearTimeout(this.powerWakeTimer);
+      this.powerWakeTimer = null;
+    }
+    const profile = this.getActiveProfile();
+    this.lastActivityMs = Date.now();
+    this.lastAutoOffBroadcastSec = null;
+    this.state.autoPowerOffTriggered = false;
+
+    if (!this.state.connected && this.activeProfileId) {
+      this.pushCatLog('SYS', 'Reopening CAT port and powering on radio...');
+      void this.selectProfile(this.activeProfileId);
+      return;
+    }
+
+    this.pushCatLog('SYS', 'Sending Yaesu CAT power-on wake sequence (PS1;)...');
+    // Yaesu CAT standby wake requires an initial wake frame followed ~1.2s later by PS1;
+    this.writeRawImmediate(buildSetPowerSwitch(true));
+    if (this.virtualRig) {
+      this.state.powerOn = true;
+      this.enqueueInitialSync(profile);
+      this.emitState();
+      return;
+    }
+
+    this.powerWakeTimer = setTimeout(() => {
+      this.powerWakeTimer = null;
+      if (!this.state.connected) return;
+      this.writeRawImmediate(buildSetPowerSwitch(true));
+      this.state.powerOn = true;
+      this.enqueueInitialSync(profile);
+      this.emitState();
+    }, 1200);
+  }
+
+  private persistActiveProfilePatch(patch: Partial<RadioProfile>): void {
+    const idx = this.profiles.findIndex((p) => p.id === this.activeProfileId);
+    if (idx === -1) return;
+    this.profiles[idx] = validateProfilePatch(this.profiles[idx], patch);
+    this.emit('profiles', this.profiles);
+    void saveProfiles(this.profiles).catch((err) => {
+      const msg = err instanceof Error ? err.message : String(err);
+      this.pushCatLog('SYS', `Failed to persist timer settings: ${msg}`);
+    });
   }
 
   public recordHeartbeat(clientId: string): void {
@@ -517,12 +682,14 @@ export class RadioManager extends EventEmitter {
 
   private forceEmergencyUnkey(reason: string): void {
     this.pttOwnerClientId = null;
+    this.txStartedAtMs = null;
     this.audioBridge.setTxEnabled(false);
     this.setHardwarePttLines(false);
     this.writeRawImmediate('MX0;');
     this.writeRawImmediate('TX0;');
     this.state.txActive = false;
     this.state.moxActive = false;
+    this.state.txElapsedSec = 0;
     this.state.poMeterRaw = 0;
     this.state.poWatts = 0;
     this.state.swrRaw = 0;
@@ -604,9 +771,20 @@ export class RadioManager extends EventEmitter {
 
     const wasTuning = this.state.atuState === 'tuning';
     const prevHeadType = this.state.ftx1HeadType;
+    const prevPowerOn = this.state.powerOn;
     const patch = parseCatResponse(frame, this.state);
     if (patch) {
       Object.assign(this.state, patch);
+      if (patch.powerOn === false) {
+        this.txStartedAtMs = null;
+        this.state.txElapsedSec = 0;
+        this.state.autoPowerOffRemainingSec = null;
+        this.lastAutoOffBroadcastSec = null;
+        this.audioBridge.stop();
+      } else if (!prevPowerOn && patch.powerOn === true) {
+        this.lastActivityMs = Date.now();
+        this.state.autoPowerOffTriggered = false;
+      }
       this.audioBridge.updateSynthHints(this.state.vfoAHz, this.state.dnrLevel);
       this.emitState();
       if (wasTuning && frame.startsWith('RI') && patch.atuState !== 'tuning') {
@@ -660,6 +838,16 @@ export class RadioManager extends EventEmitter {
     clientId: string
   ): void {
     const profile = this.getActiveProfile();
+
+    // Any operator control interaction resets the walk-away inactivity timer
+    if (this.state.powerOn && action !== 'setRadioPower') {
+      this.lastActivityMs = Date.now();
+      if (this.state.autoPowerOffMinutes > 0) {
+        const fullSec = this.state.autoPowerOffMinutes * 60;
+        this.state.autoPowerOffRemainingSec = fullSec;
+        this.lastAutoOffBroadcastSec = fullSec;
+      }
+    }
 
     switch (action) {
       case 'setFreqA': {
@@ -903,23 +1091,94 @@ export class RadioManager extends EventEmitter {
         const active = Boolean(payload.active);
         const mode = payload.mode === 'mox' ? 'mox' : 'ptt';
         if (active) {
+          if (!this.state.powerOn) {
+            break;
+          }
           this.pttOwnerClientId = clientId;
           this.lastHeartbeatMs = Date.now();
+          this.txStartedAtMs = Date.now();
+          this.state.txElapsedSec = 0;
           this.state.pttWatchdogTripped = false;
+          this.state.txTimeoutTripped = false;
           this.audioBridge.setTxEnabled(true);
           this.setHardwarePttLines(true);
           this.writeRawImmediate(mode === 'mox' ? 'MX1;' : 'TX1;');
         } else {
           this.pttOwnerClientId = null;
+          this.txStartedAtMs = null;
+          this.state.txElapsedSec = 0;
           this.audioBridge.setTxEnabled(false);
           this.setHardwarePttLines(false);
           this.writeRawImmediate('MX0;');
           this.writeRawImmediate('TX0;');
+          this.emitState();
         }
         break;
       }
       case 'clearWatchdog': {
         this.state.pttWatchdogTripped = false;
+        this.emitState();
+        break;
+      }
+      case 'clearTxTimeout': {
+        this.state.txTimeoutTripped = false;
+        this.emitState();
+        break;
+      }
+      case 'setTxTimeout': {
+        const rawSec = Number(payload.seconds);
+        const seconds =
+          !Number.isFinite(rawSec) || rawSec <= 0
+            ? 0
+            : Math.max(10, Math.min(600, Math.round(rawSec)));
+        this.state.txTimeoutSec = seconds;
+        this.state.txTimeoutTripped = false;
+        this.persistActiveProfilePatch({ txTimeoutSec: seconds });
+        this.pushCatLog(
+          'SYS',
+          seconds > 0 ? `TX Time-Out Timer set to ${seconds}s` : 'TX Time-Out Timer disabled'
+        );
+        this.emitState();
+        break;
+      }
+      case 'setRadioPower': {
+        const on = Boolean(payload.on);
+        if (on) {
+          this.powerOnRadio();
+        } else {
+          this.powerOffRadio('Operator turned radio off', false);
+        }
+        break;
+      }
+      case 'setAutoPowerOff': {
+        const rawMin = Number(payload.minutes);
+        const minutes =
+          !Number.isFinite(rawMin) || rawMin <= 0
+            ? 0
+            : Math.max(1, Math.min(480, Math.round(rawMin)));
+        this.lastActivityMs = Date.now();
+        this.state.autoPowerOffMinutes = minutes;
+        this.state.autoPowerOffTriggered = false;
+        this.state.autoPowerOffRemainingSec =
+          minutes > 0 && this.state.powerOn ? minutes * 60 : null;
+        this.lastAutoOffBroadcastSec = this.state.autoPowerOffRemainingSec;
+        this.persistActiveProfilePatch({ autoPowerOffMinutes: minutes });
+        this.pushCatLog(
+          'SYS',
+          minutes > 0
+            ? `Walk-away auto power-off timer set to ${minutes} min`
+            : 'Walk-away auto power-off timer disabled'
+        );
+        this.emitState();
+        break;
+      }
+      case 'resetAutoPowerOff': {
+        this.lastActivityMs = Date.now();
+        if (this.state.autoPowerOffMinutes > 0 && this.state.powerOn) {
+          const fullSec = this.state.autoPowerOffMinutes * 60;
+          this.state.autoPowerOffRemainingSec = fullSec;
+          this.lastAutoOffBroadcastSec = fullSec;
+        }
         this.emitState();
         break;
       }

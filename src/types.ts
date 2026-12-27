@@ -37,6 +37,8 @@ export interface RadioProfile {
   alsaPlaybackDevice: string;
   ftx1HeadType: 'field' | 'optima';
   autoInformation: boolean;
+  autoPowerOffMinutes?: number;
+  txTimeoutSec?: number;
 }
 
 export interface DetectedSerialPort {
@@ -79,6 +81,7 @@ export interface RadioState {
   ftx1HeadType: 'field' | 'optima';
   transport: TransportMode;
   connected: boolean;
+  powerOn: boolean;
   radioId: string;
   firmwareVersion: string;
   aiEnabled: boolean;
@@ -123,6 +126,12 @@ export interface RadioState {
   alcRaw: number;
   vddVolts: number;
   pttWatchdogTripped: boolean;
+  txTimeoutSec: number;
+  txElapsedSec: number;
+  txTimeoutTripped: boolean;
+  autoPowerOffMinutes: number;
+  autoPowerOffRemainingSec: number | null;
+  autoPowerOffTriggered: boolean;
   lastHeartbeatAgeMs: number;
   audioActive: boolean;
   audioBackend: 'alsa-pcm' | 'virtual-synth' | 'idle';

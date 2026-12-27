@@ -1,5 +1,16 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { ArrowDownToLine, BookOpen, LogOut, RefreshCw, Settings, Wifi, WifiOff } from 'lucide-react';
+import {
+  ArrowDownToLine,
+  BookOpen,
+  LogOut,
+  Power,
+  RefreshCw,
+  RotateCcw,
+  Settings,
+  Timer,
+  Wifi,
+  WifiOff,
+} from 'lucide-react';
 import { AudioPttDeck } from './components/AudioPttDeck';
 import { DspControlDeck } from './components/DspControlDeck';
 import { HardwareSetupModal, type SetupModalTab } from './components/HardwareSetupModal';
@@ -9,6 +20,25 @@ import { RadioSettingsModal } from './components/RadioSettingsModal';
 import { VfoDisplay } from './components/VfoDisplay';
 import type { CatLogEntry, RadioProfile, RadioState } from './types';
 import { WebRigAudioEngine } from './utils/audioEngine';
+
+const AUTO_OFF_PRESETS: Array<{ label: string; minutes: number }> = [
+  { label: 'Off', minutes: 0 },
+  { label: '15m', minutes: 15 },
+  { label: '30m', minutes: 30 },
+  { label: '60m', minutes: 60 },
+  { label: '120m', minutes: 120 },
+];
+
+function formatCountdown(totalSeconds: number): string {
+  const clamped = Math.max(0, Math.floor(totalSeconds));
+  const hrs = Math.floor(clamped / 3600);
+  const mins = Math.floor((clamped % 3600) / 60);
+  const secs = clamped % 60;
+  if (hrs > 0) {
+    return `${hrs}:${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
+  }
+  return `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
+}
 
 export default function App() {
   const [authLoaded, setAuthLoaded] = useState(false);
@@ -29,6 +59,7 @@ export default function App() {
   const [micArmed, setMicArmed] = useState(false);
   const [micError, setMicError] = useState<string | null>(null);
   const [vuLevels, setVuLevels] = useState({ rx: 0, tx: 0 });
+  const [confirmPowerOff, setConfirmPowerOff] = useState(false);
 
   const wsRef = useRef<WebSocket | null>(null);
   const audioRef = useRef<WebRigAudioEngine | null>(null);
@@ -154,6 +185,24 @@ export default function App() {
     }, 60);
     return () => clearInterval(id);
   }, [audioEnabled]);
+
+  useEffect(() => {
+    if (!confirmPowerOff) return;
+    const t = setTimeout(() => setConfirmPowerOff(false), 5000);
+    return () => clearTimeout(t);
+  }, [confirmPowerOff]);
+
+  useEffect(() => {
+    if (state && !state.powerOn) {
+      setConfirmPowerOff(false);
+      if (audioEnabled) {
+        audioRef.current?.stop();
+        audioRef.current = null;
+        setAudioEnabled(false);
+        setMicArmed(false);
+      }
+    }
+  }, [state?.powerOn, audioEnabled]);
 
   useEffect(() => {
     return () => {
@@ -378,7 +427,11 @@ export default function App() {
               )}
               <span
                 className={`flex items-center gap-1.5 ${
-                  wsConnected && state.connected ? 'text-emerald-400' : 'text-amber-400'
+                  wsConnected && state.connected && state.powerOn
+                    ? 'text-emerald-400'
+                    : !state.powerOn
+                      ? 'text-slate-400'
+                      : 'text-amber-400'
                 }`}
               >
                 {wsConnected && state.connected ? (
@@ -386,8 +439,159 @@ export default function App() {
                 ) : (
                   <WifiOff className="w-3.5 h-3.5" />
                 )}
-                {wsConnected && state.connected ? 'CAT Linked' : 'Reconnecting'}
+                {!state.powerOn
+                  ? 'Radio Off'
+                  : wsConnected && state.connected
+                    ? 'CAT Linked'
+                    : 'Reconnecting'}
               </span>
+            </div>
+          </div>
+        )}
+
+        {/* Station Power & Walk-Away Auto Power-Off Bar */}
+        {state && (
+          <div className="bg-[#11161F] border border-[#232C3D] rounded-lg px-4 py-2.5 flex flex-wrap items-center justify-between gap-x-6 gap-y-2.5">
+            {/* Radio Power Control */}
+            <div className="flex flex-wrap items-center gap-2.5">
+              {state.powerOn ? (
+                confirmPowerOff ? (
+                  <>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setConfirmPowerOff(false);
+                        sendAction('setRadioPower', { on: false });
+                      }}
+                      className="flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded bg-rose-600 hover:bg-rose-500 border border-rose-400 text-white whitespace-nowrap cursor-pointer"
+                    >
+                      <Power className="w-3.5 h-3.5" />
+                      Confirm Power Off
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setConfirmPowerOff(false)}
+                      className="px-2.5 py-1.5 text-xs font-medium rounded bg-[#161C27] hover:bg-[#1E2736] border border-[#242E40] text-slate-300 whitespace-nowrap cursor-pointer"
+                    >
+                      Cancel
+                    </button>
+                  </>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => setConfirmPowerOff(true)}
+                    className="flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded bg-[#1A1318] hover:bg-rose-950/70 border border-rose-800/70 text-rose-200 whitespace-nowrap cursor-pointer"
+                  >
+                    <Power className="w-3.5 h-3.5 text-rose-400" />
+                    Power Off Radio
+                  </button>
+                )
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => sendAction('setRadioPower', { on: true })}
+                  className="flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded bg-emerald-500/20 hover:bg-emerald-500/30 border border-emerald-400 text-emerald-200 whitespace-nowrap cursor-pointer"
+                >
+                  <Power className="w-3.5 h-3.5 text-emerald-300" />
+                  Power On Radio
+                </button>
+              )}
+
+              <span className="text-xs font-mono text-slate-400">
+                {state.powerOn
+                  ? '● Rig Power ON'
+                  : state.autoPowerOffTriggered
+                    ? '● Powered off by walk-away timer'
+                    : '● Rig Power OFF'}
+              </span>
+            </div>
+
+            {/* Walk-Away Auto Power-Off Timer */}
+            <div className="flex flex-wrap items-center gap-2.5">
+              <div className="flex items-center gap-1.5 text-xs text-slate-300 font-medium whitespace-nowrap">
+                <Timer className="w-3.5 h-3.5 text-sky-400" />
+                <span>Auto Power-Off</span>
+              </div>
+
+              <div className="flex items-center gap-1">
+                {AUTO_OFF_PRESETS.map((preset) => {
+                  const active = state.autoPowerOffMinutes === preset.minutes;
+                  return (
+                    <button
+                      key={preset.minutes}
+                      type="button"
+                      onClick={() => sendAction('setAutoPowerOff', { minutes: preset.minutes })}
+                      className={`px-2 py-1 text-[11px] font-mono font-semibold rounded border transition-colors whitespace-nowrap cursor-pointer ${
+                        active
+                          ? 'bg-sky-500/20 border-sky-400 text-sky-300'
+                          : 'bg-[#161C27] hover:bg-[#1E2736] border-[#242E40] text-slate-300'
+                      }`}
+                    >
+                      {preset.label}
+                    </button>
+                  );
+                })}
+              </div>
+
+              {state.powerOn &&
+                state.autoPowerOffMinutes > 0 &&
+                state.autoPowerOffRemainingSec !== null && (
+                  <div className="flex items-center gap-2 pl-2 border-l border-[#232C3D]">
+                    <span
+                      className={`text-xs font-mono tabular-nums font-semibold ${
+                        state.autoPowerOffRemainingSec <= 120
+                          ? 'text-amber-300'
+                          : 'text-sky-300'
+                      }`}
+                    >
+                      {formatCountdown(state.autoPowerOffRemainingSec)}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => sendAction('resetAutoPowerOff')}
+                      title="Reset walk-away power-off countdown"
+                      className="inline-flex items-center gap-1 px-2 py-1 text-[11px] font-mono rounded bg-[#161C27] hover:bg-[#1E2736] border border-[#242E40] text-slate-300 whitespace-nowrap cursor-pointer"
+                    >
+                      <RotateCcw className="w-3 h-3" />
+                      Reset
+                    </button>
+                  </div>
+                )}
+            </div>
+          </div>
+        )}
+
+        {state && !state.powerOn && (
+          <div className="bg-[#11161F] border border-amber-700/60 rounded-lg px-4 py-3 flex flex-wrap items-center justify-between gap-3 text-xs">
+            <div className="space-y-0.5">
+              <p className="font-semibold text-amber-200">
+                {state.autoPowerOffTriggered
+                  ? 'Walk-away auto power-off timer turned the radio off due to inactivity.'
+                  : 'Radio has been powered off via CAT (PS0;).'}
+              </p>
+              <p className="text-slate-400 font-mono text-[11px]">
+                {state.model === 'FTX-1'
+                  ? 'Click Power On Radio to send the CAT wake command, or press the FTX-1 front-panel power button and click Reconnect CAT.'
+                  : 'Click Power On Radio to send the Yaesu CAT wake-up sequence (PS1;).'}
+              </p>
+            </div>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => sendAction('setRadioPower', { on: true })}
+                className="flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded bg-emerald-500/20 hover:bg-emerald-500/30 border border-emerald-400 text-emerald-200 whitespace-nowrap cursor-pointer"
+              >
+                <Power className="w-3.5 h-3.5" />
+                Power On
+              </button>
+              <button
+                type="button"
+                onClick={() => sendAction('reconnect')}
+                className="flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded bg-[#161C27] hover:bg-[#1E2736] border border-[#242E40] text-slate-200 whitespace-nowrap cursor-pointer"
+              >
+                <RefreshCw className="w-3.5 h-3.5" />
+                Reconnect CAT
+              </button>
             </div>
           </div>
         )}

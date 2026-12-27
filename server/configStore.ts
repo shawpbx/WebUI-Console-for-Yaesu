@@ -25,6 +25,8 @@ export const DEFAULT_PROFILES: RadioProfile[] = [
     alsaPlaybackDevice: 'plughw:1,0',
     ftx1HeadType: 'optima',
     autoInformation: true,
+    autoPowerOffMinutes: 0,
+    txTimeoutSec: 180,
   },
   {
     id: 'ft710-shack',
@@ -41,6 +43,8 @@ export const DEFAULT_PROFILES: RadioProfile[] = [
     alsaPlaybackDevice: 'plughw:2,0',
     ftx1HeadType: 'optima',
     autoInformation: true,
+    autoPowerOffMinutes: 0,
+    txTimeoutSec: 180,
   },
 ];
 
@@ -96,6 +100,14 @@ export function validateProfilePatch(
   if (typeof patch.autoInformation === 'boolean') {
     next.autoInformation = patch.autoInformation;
   }
+  if (typeof patch.autoPowerOffMinutes === 'number' && Number.isFinite(patch.autoPowerOffMinutes)) {
+    const m = Math.round(patch.autoPowerOffMinutes);
+    next.autoPowerOffMinutes = m <= 0 ? 0 : Math.min(480, m);
+  }
+  if (typeof patch.txTimeoutSec === 'number' && Number.isFinite(patch.txTimeoutSec)) {
+    const s = Math.round(patch.txTimeoutSec);
+    next.txTimeoutSec = s <= 0 ? 0 : Math.max(10, Math.min(600, s));
+  }
 
   return next;
 }
@@ -105,7 +117,11 @@ export async function loadProfiles(): Promise<RadioProfile[]> {
     const raw = await fs.readFile(PROFILES_FILE, 'utf8');
     const parsed = JSON.parse(raw);
     if (Array.isArray(parsed) && parsed.length > 0) {
-      return parsed;
+      return parsed.map((p: RadioProfile) => ({
+        ...p,
+        autoPowerOffMinutes: typeof p.autoPowerOffMinutes === 'number' ? p.autoPowerOffMinutes : 0,
+        txTimeoutSec: typeof p.txTimeoutSec === 'number' ? p.txTimeoutSec : 180,
+      }));
     }
   } catch {
     // Initialize defaults on first boot

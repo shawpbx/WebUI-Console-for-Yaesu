@@ -40,6 +40,8 @@ export interface RadioProfile {
   alsaPlaybackDevice: string;
   ftx1HeadType: 'field' | 'optima'; // 10W field head vs 100W SPA-1 optima
   autoInformation: boolean;
+  autoPowerOffMinutes?: number; // 0 = disabled, 1-480 min inactivity power-off
+  txTimeoutSec?: number; // 0 = disabled, 10-600 sec transmit TOT (default 180)
 }
 
 export interface DetectedSerialPort {
@@ -82,6 +84,7 @@ export interface RadioState {
   ftx1HeadType: 'field' | 'optima';
   transport: TransportMode;
   connected: boolean;
+  powerOn: boolean;
   radioId: string;
   firmwareVersion: string;
   aiEnabled: boolean;
@@ -126,6 +129,12 @@ export interface RadioState {
   alcRaw: number; // 0-255
   vddVolts: number;
   pttWatchdogTripped: boolean;
+  txTimeoutSec: number; // 0 = disabled, 10-600s
+  txElapsedSec: number;
+  txTimeoutTripped: boolean;
+  autoPowerOffMinutes: number; // 0 = disabled, 1-480 min
+  autoPowerOffRemainingSec: number | null;
+  autoPowerOffTriggered: boolean;
   lastHeartbeatAgeMs: number;
   audioActive: boolean;
   audioBackend: 'alsa-pcm' | 'virtual-synth' | 'idle';

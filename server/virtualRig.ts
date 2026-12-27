@@ -15,6 +15,7 @@ export class VirtualYaesuRig extends EventEmitter {
   private modeA: RadioModeCode;
   private modeB: RadioModeCode;
   private powerWatts: number;
+  private powerOn = true;
   private aiEnabled = false;
   private split = false;
   private txOnSub = false;
@@ -81,6 +82,30 @@ export class VirtualYaesuRig extends EventEmitter {
     const respond = (frame: string) => {
       queueMicrotask(() => this.emit('frame', frame));
     };
+
+    if (cmd === 'PS') {
+      if (args === '') {
+        respond(`PS${this.powerOn ? '1' : '0'};`);
+      } else if (args === '0') {
+        if (this.tuneTimer) {
+          clearTimeout(this.tuneTimer);
+          this.tuneTimer = null;
+        }
+        this.powerOn = false;
+        this.txActive = false;
+        this.moxActive = false;
+        if (this.atuState === 2 || this.atuState === 3) this.atuState = 1;
+        respond('PS0;');
+      } else if (args === '1') {
+        this.powerOn = true;
+        respond('PS1;');
+      }
+      return;
+    }
+
+    if (!this.powerOn) {
+      return;
+    }
 
     switch (cmd) {
       case 'ID':

@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import {
   AlertTriangle,
+  Clock,
   Mic,
   MicOff,
   RadioTower,
@@ -11,6 +12,22 @@ import {
   VolumeX,
 } from 'lucide-react';
 import type { CatLogEntry, RadioState } from '../types';
+
+const TX_TOT_PRESETS: Array<{ label: string; seconds: number }> = [
+  { label: 'Off', seconds: 0 },
+  { label: '1m', seconds: 60 },
+  { label: '2m', seconds: 120 },
+  { label: '3m', seconds: 180 },
+  { label: '5m', seconds: 300 },
+  { label: '10m', seconds: 600 },
+];
+
+function formatDuration(totalSeconds: number): string {
+  const clamped = Math.max(0, Math.floor(totalSeconds));
+  const mins = Math.floor(clamped / 60);
+  const secs = clamped % 60;
+  return `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
+}
 
 interface AudioPttDeckProps {
   state: RadioState;
@@ -53,9 +70,18 @@ export const AudioPttDeck: React.FC<AudioPttDeckProps> = ({
     setRawCatInput('');
   };
 
+  const totEnabled = state.txTimeoutSec > 0;
+  const totRemainingSec = totEnabled
+    ? Math.max(0, state.txTimeoutSec - state.txElapsedSec)
+    : null;
+  const totProgressPct = totEnabled
+    ? Math.min(100, (state.txElapsedSec / state.txTimeoutSec) * 100)
+    : 0;
+  const totWarning = state.txActive && totRemainingSec !== null && totRemainingSec <= 15;
+
   return (
     <aside className="space-y-4">
-      {/* PTT & Dead-Man's Switch Card */}
+      {/* PTT, Dead-Man's Switch & Transmit Time-Out Timer Card */}
       <section className="bg-[#11161F] border border-[#232C3D] rounded-lg p-5 space-y-4">
         <div className="flex items-center justify-between">
           <h2 className="text-xs font-semibold text-slate-300 tracking-wide">
@@ -63,10 +89,18 @@ export const AudioPttDeck: React.FC<AudioPttDeckProps> = ({
           </h2>
           <span
             className={`text-xs font-mono font-semibold ${
-              state.txActive ? 'text-rose-400' : 'text-emerald-400'
+              !state.powerOn
+                ? 'text-slate-500'
+                : state.txActive
+                  ? 'text-rose-400'
+                  : 'text-emerald-400'
             }`}
           >
-            {state.txActive ? '● ON AIR (TX)' : '● STANDBY (RX)'}
+            {!state.powerOn
+              ? '● POWER OFF'
+              : state.txActive
+                ? '● ON AIR (TX)'
+                : '● STANDBY (RX)'}
           </span>
         </div>
 
@@ -88,16 +122,36 @@ export const AudioPttDeck: React.FC<AudioPttDeckProps> = ({
           </div>
         )}
 
+        {state.txTimeoutTripped && (
+          <div className="flex items-start justify-between gap-2 bg-amber-950/60 border border-amber-700/70 rounded p-3 text-xs text-amber-200">
+            <div className="flex items-start gap-2">
+              <Clock className="w-4 h-4 text-amber-400 shrink-0 mt-0.5" />
+              <span>
+                Transmit Time-Out Timer unkeyed transmitter after {formatDuration(state.txTimeoutSec)}.
+              </span>
+            </div>
+            <button
+              type="button"
+              onClick={() => onAction('clearTxTimeout')}
+              className="text-amber-300 hover:text-white underline shrink-0 cursor-pointer"
+            >
+              Clear
+            </button>
+          </div>
+        )}
+
         <div className="grid grid-cols-3 gap-2">
           <button
             type="button"
+            disabled={!state.powerOn}
             onPointerDown={(e) => {
+              if (!state.powerOn) return;
               e.currentTarget.setPointerCapture(e.pointerId);
               onPttChange(true, 'ptt');
             }}
             onPointerUp={() => onPttChange(false, 'ptt')}
             onPointerCancel={() => onPttChange(false, 'ptt')}
-            className={`col-span-2 py-4 px-4 rounded font-semibold text-sm flex items-center justify-center gap-2 border transition-colors select-none cursor-pointer ${
+            className={`col-span-2 py-4 px-4 rounded font-semibold text-sm flex items-center justify-center gap-2 border transition-colors select-none cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed ${
               state.txActive && !state.moxActive
                 ? 'bg-rose-600 border-rose-400 text-white'
                 : 'bg-[#1A1318] hover:bg-rose-950/70 border-rose-800/70 text-rose-200'
@@ -109,8 +163,9 @@ export const AudioPttDeck: React.FC<AudioPttDeckProps> = ({
 
           <button
             type="button"
+            disabled={!state.powerOn}
             onClick={() => onPttChange(!state.moxActive, 'mox')}
-            className={`py-4 px-3 rounded font-mono font-semibold text-xs border transition-colors cursor-pointer ${
+            className={`py-4 px-3 rounded font-mono font-semibold text-xs border transition-colors cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed ${
               state.moxActive
                 ? 'bg-rose-600 border-rose-400 text-white'
                 : 'bg-[#161C27] hover:bg-[#1E2736] border-[#263247] text-slate-200'
@@ -118,6 +173,64 @@ export const AudioPttDeck: React.FC<AudioPttDeckProps> = ({
           >
             MOX {state.moxActive ? 'ON' : 'OFF'}
           </button>
+        </div>
+
+        {/* Transmit Time-Out Timer (TOT) */}
+        <div className="pt-3 border-t border-[#1D2534] space-y-2">
+          <div className="flex items-center justify-between text-xs">
+            <span className="flex items-center gap-1.5 text-slate-300 font-medium">
+              <Clock className="w-3.5 h-3.5 text-amber-400" />
+              TX Time-Out Timer (TOT)
+            </span>
+            <span
+              className={`font-mono tabular-nums font-semibold ${
+                totWarning
+                  ? 'text-rose-400'
+                  : state.txActive
+                    ? 'text-amber-300'
+                    : 'text-slate-400'
+              }`}
+            >
+              {state.txActive
+                ? totEnabled
+                  ? `${formatDuration(state.txElapsedSec)} / ${formatDuration(state.txTimeoutSec)}`
+                  : `${formatDuration(state.txElapsedSec)} (No Limit)`
+                : totEnabled
+                  ? formatDuration(state.txTimeoutSec)
+                  : 'OFF'}
+            </span>
+          </div>
+
+          {totEnabled && (
+            <div className="h-1.5 bg-[#0A0E15] rounded overflow-hidden">
+              <div
+                className={`h-full transition-all duration-150 ${
+                  totWarning ? 'bg-rose-500' : state.txActive ? 'bg-amber-400' : 'bg-slate-700'
+                }`}
+                style={{ width: `${state.txActive ? totProgressPct : 0}%` }}
+              />
+            </div>
+          )}
+
+          <div className="grid grid-cols-6 gap-1">
+            {TX_TOT_PRESETS.map((preset) => {
+              const active = state.txTimeoutSec === preset.seconds;
+              return (
+                <button
+                  key={preset.seconds}
+                  type="button"
+                  onClick={() => onAction('setTxTimeout', { seconds: preset.seconds })}
+                  className={`py-1 text-[11px] font-mono font-semibold rounded border transition-colors cursor-pointer whitespace-nowrap ${
+                    active
+                      ? 'bg-amber-500/20 border-amber-400 text-amber-300'
+                      : 'bg-[#161C27] hover:bg-[#1E2736] border-[#242E40] text-slate-300'
+                  }`}
+                >
+                  {preset.label}
+                </button>
+              );
+            })}
+          </div>
         </div>
 
         <div className="flex items-center justify-between text-xs font-mono text-slate-400 pt-2 border-t border-[#1D2534]">

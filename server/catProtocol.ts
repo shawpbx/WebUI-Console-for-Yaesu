@@ -169,6 +169,11 @@ export function buildSetAntenna(port: 1 | 2): string {
   return port === 2 ? 'EX0307041;' : 'EX0307040;';
 }
 
+export function buildSetPowerSwitch(on: boolean): string {
+  // Yaesu FTX-1 (CAT Manual 2507-B p.22) & FT-710: PS0; = Power OFF, PS1; = Power ON
+  return on ? 'PS1;' : 'PS0;';
+}
+
 export function rawSMeterToDbm(raw: number): number {
   // Approximate Yaesu S-meter curve: 0 -> -127 dBm (S0), 130 -> -73 dBm (S9), 255 -> -13 dBm (S9+60)
   if (raw <= 130) {
@@ -251,6 +256,24 @@ export function parseCatResponse(
     case 'AI': {
       if (args === '0' || args === '1') {
         return { aiEnabled: args === '1' };
+      }
+      return null;
+    }
+    case 'PS': {
+      if (args === '0') {
+        return {
+          powerOn: false,
+          txActive: false,
+          moxActive: false,
+          poMeterRaw: 0,
+          poWatts: 0,
+          swrRaw: 0,
+          swrRatio: 1.0,
+          alcRaw: 0,
+        };
+      }
+      if (args === '1') {
+        return { powerOn: true };
       }
       return null;
     }
