@@ -176,6 +176,78 @@ const FT710_SETTINGS: Array<{ section: string; rows: SettingRow[] }> = [
   },
 ];
 
+const FTDX3000_SETTINGS: Array<{ section: string; rows: SettingRow[] }> = [
+  {
+    section: '1. CAT Serial Interface (Rear USB / CP2105 Enhanced COM)',
+    rows: [
+      {
+        path: 'MENU 037',
+        item: 'CAT SELECT',
+        value: 'USB',
+        note: 'Routes CAT commands through the rear USB port instead of the RS-232C DB-9 jack.',
+      },
+      {
+        path: 'MENU 038',
+        item: 'CAT RATE',
+        value: '38400 bps',
+        note: 'Recommended speed (factory default is 4800 bps). Must match the WebUI FTDX-3000 profile.',
+      },
+      {
+        path: 'MENU 039',
+        item: 'CAT TOT',
+        value: '100 msec',
+        note: 'Prevents premature CAT frame timeout over USB bridges.',
+      },
+      {
+        path: 'MENU 040',
+        item: 'CAT RTS',
+        value: 'DISABLE',
+        note: 'Disable RTS hardware flow control on the Enhanced CAT port (use Standard port for PTT if desired).',
+      },
+    ],
+  },
+  {
+    section: '2. USB Audio CODEC & Modulation Routing (SSB / DATA / FM / AM)',
+    rows: [
+      {
+        path: 'MENU 067 / 075',
+        item: 'DATA MODE / DATA IN SELECT',
+        value: 'OTHERS / USB',
+        note: 'Selects the internal USB Audio CODEC for DATA-U / DATA-L modulation.',
+      },
+      {
+        path: 'MENU 103',
+        item: 'SSB MIC SELECT',
+        value: 'USB (or REAR)',
+        note: 'Routes remote browser / QX-18 microphone audio over USB for SSB voice transmit.',
+      },
+      {
+        path: 'MENU 077 / 078',
+        item: 'USB OUT LEVEL / USB MOD GAIN',
+        value: '50 – 75',
+        note: 'Balances RX audio into Raspberry Pi ALSA and TX drive so ALC stays within scale.',
+      },
+      {
+        path: 'MENU 065 / 102',
+        item: 'PC KEYING / SSB PTT SELECT',
+        value: 'OFF (or RTS)',
+        note: 'Use OFF for pure CAT TX1;/TX0; PTT (recommended), or RTS if Standard COM keying is enabled.',
+      },
+    ],
+  },
+  {
+    section: '3. WebUI Profile Settings (FTDX-3000 Specifics)',
+    rows: [
+      {
+        path: 'WebUI → Configure → Radio Profiles',
+        item: 'CAT Stop Bits & Antennas',
+        value: '2 Stop Bits · ANT 1/2/3',
+        note: 'FTDX-3000 uses 2 stop bits (8N2), 8-digit FA/FB frequencies, and supports ANT 1 / 2 / 3 via AN0;.',
+      },
+    ],
+  },
+];
+
 export const RadioSettingsModal: React.FC<RadioSettingsModalProps> = ({
   open,
   activeModel = 'FTX-1',
@@ -191,7 +263,12 @@ export const RadioSettingsModal: React.FC<RadioSettingsModalProps> = ({
 
   if (!open) return null;
 
-  const sections = selectedModel === 'FTX-1' ? FTX1_SETTINGS : FT710_SETTINGS;
+  const sections =
+    selectedModel === 'FTX-1'
+      ? FTX1_SETTINGS
+      : selectedModel === 'FTDX-3000'
+        ? FTDX3000_SETTINGS
+        : FT710_SETTINGS;
 
   return (
     <div
@@ -247,6 +324,17 @@ export const RadioSettingsModal: React.FC<RadioSettingsModalProps> = ({
             }`}
           >
             Yaesu FT-710 (AESS / Field)
+          </button>
+          <button
+            type="button"
+            onClick={() => setSelectedModel('FTDX-3000')}
+            className={`pb-3 border-b-2 transition-colors whitespace-nowrap cursor-pointer ${
+              selectedModel === 'FTDX-3000'
+                ? 'border-sky-400 text-sky-300'
+                : 'border-transparent text-slate-400 hover:text-slate-200'
+            }`}
+          >
+            Yaesu FTDX-3000 (HF / 50 MHz)
           </button>
         </div>
 

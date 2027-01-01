@@ -142,7 +142,12 @@ export const VfoDisplay: React.FC<VfoDisplayProps> = ({
 }) => {
   const [directInputOpen, setDirectInputOpen] = useState<'A' | 'B' | null>(null);
   const [directMhz, setDirectMhz] = useState('');
-  const maxHz = state.model === 'FTX-1' ? 470_000_000 : 75_000_000;
+  const maxHz =
+    state.model === 'FTX-1'
+      ? 470_000_000
+      : state.model === 'FTDX-3000'
+        ? 56_000_000
+        : 75_000_000;
 
   const openDirectEntry = (which: 'A' | 'B') => {
     const current = which === 'A' ? state.vfoAHz : state.vfoBHz;

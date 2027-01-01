@@ -285,7 +285,7 @@ export const HardwareSetupModal: React.FC<HardwareSetupModalProps> = ({
                 : 'border-transparent text-slate-400 hover:text-slate-200'
             }`}
           >
-            Radio Profiles (FT-710 / FTX-1)
+            Radio Profiles (FTX-1 / FT-710 / FTDX-3000)
           </button>
           <button
             type="button"
@@ -370,12 +370,16 @@ export const HardwareSetupModal: React.FC<HardwareSetupModalProps> = ({
                   <select
                     value={draft.model}
                     onChange={(e) =>
-                      setDraft({ ...draft, model: e.target.value as 'FT-710' | 'FTX-1' })
+                      setDraft({
+                        ...draft,
+                        model: e.target.value as 'FT-710' | 'FTX-1' | 'FTDX-3000',
+                      })
                     }
                     className="w-full px-3 py-2 text-xs bg-[#0A0D12] border border-[#263144] rounded text-slate-100"
                   >
                     <option value="FTX-1">Yaesu FTX-1 (HF/50/144/430 + C4FM)</option>
                     <option value="FT-710">Yaesu FT-710 (HF/50 MHz)</option>
+                    <option value="FTDX-3000">Yaesu FTDX-3000 (HF/50 MHz · ANT 1/2/3)</option>
                   </select>
                 </div>
 
@@ -398,12 +402,18 @@ export const HardwareSetupModal: React.FC<HardwareSetupModalProps> = ({
                   <select
                     value={draft.baudRate}
                     onChange={(e) =>
-                      setDraft({ ...draft, baudRate: Number(e.target.value) as 38400 | 115200 })
+                      setDraft({
+                        ...draft,
+                        baudRate: Number(e.target.value) as 4800 | 9600 | 19200 | 38400 | 115200,
+                      })
                     }
                     className="w-full px-3 py-2 text-xs font-mono bg-[#0A0D12] border border-[#263144] rounded text-slate-100"
                   >
-                    <option value={38400}>38400 bps (Yaesu Factory Default)</option>
-                    <option value={115200}>115200 bps (High-Speed CAT)</option>
+                    <option value={4800}>4800 bps (FTDX-3000 Factory Default)</option>
+                    <option value={9600}>9600 bps</option>
+                    <option value={19200}>19200 bps</option>
+                    <option value={38400}>38400 bps (Recommended Yaesu USB CAT)</option>
+                    <option value={115200}>115200 bps (FTX-1 / FT-710 High-Speed CAT)</option>
                   </select>
                 </div>
 
@@ -564,7 +574,7 @@ export const HardwareSetupModal: React.FC<HardwareSetupModalProps> = ({
                 </h3>
                 {!scan || scan.cp210xPairs.length === 0 ? (
                   <div className="bg-[#0B0F17] border border-[#1E2838] rounded p-4 text-xs text-slate-400">
-                    No physical Silicon Labs CP210x dual UART bridges detected on this host. Plug in your Yaesu FT-710 or FTX-1 USB cable on the Raspberry Pi 4 and click Rescan, or continue testing with Virtual Bench mode.
+                    No physical Silicon Labs CP210x dual UART bridges detected on this host. Plug in your Yaesu FTX-1, FT-710, or FTDX-3000 USB cable on the Raspberry Pi and click Rescan, or continue testing with Virtual Bench mode.
                   </div>
                 ) : (
                   <div className="space-y-2">

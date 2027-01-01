@@ -71,3 +71,62 @@ input[type="range"].rig-slider::-moz-range-thumb {
   background: #38BDF8;
   border: 1px solid #0A0D12;
 }
+
+/* Fingertip-sized sliders for 1024x600 Maestro Touch Console mode */
+input[type="range"].touch-slider {
+  -webkit-appearance: none;
+  appearance: none;
+  background: transparent;
+  cursor: pointer;
+  height: 32px;
+  touch-action: none;
+}
+
+input[type="range"].touch-slider::-webkit-slider-runnable-track {
+  height: 10px;
+  border-radius: 4px;
+  background: #1A2333;
+  border: 1px solid #263348;
+}
+
+input[type="range"].touch-slider::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 24px;
+  height: 28px;
+  border-radius: 4px;
+  background: #38BDF8;
+  border: 2px solid #0A0D12;
+  margin-top: -10px;
+}
+
+input[type="range"].touch-slider.amber::-webkit-slider-thumb {
+  background: #F59E0B;
+}
+
+input[type="range"].touch-slider.emerald::-webkit-slider-thumb {
+  background: #10B981;
+}
+
+input[type="range"].touch-slider::-moz-range-track {
+  height: 10px;
+  border-radius: 4px;
+  background: #1A2333;
+  border: 1px solid #263348;
+}
+
+input[type="range"].touch-slider::-moz-range-thumb {
+  width: 24px;
+  height: 28px;
+  border-radius: 4px;
+  background: #38BDF8;
+  border: 2px solid #0A0D12;
+}
+
+input[type="range"].touch-slider.amber::-moz-range-thumb {
+  background: #F59E0B;
+}
+
+input[type="range"].touch-slider.emerald::-moz-range-thumb {
+  background: #10B981;
+}

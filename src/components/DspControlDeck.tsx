@@ -106,11 +106,18 @@ export const DspControlDeck: React.FC<DspControlDeckProps> = ({ state, onAction 
         </div>
       </div>
 
-      {/* RF Power + Optima Antenna Switch + ATU Control */}
+      {/* RF Power + Antenna Switch (FTX-1 Optima ANT1/2 or FTDX-3000 ANT1/2/3) + ATU Control */}
+      {(() => {
+        const hasAntennaSwitch =
+          (state.model === 'FTX-1' && state.ftx1HeadType === 'optima') ||
+          state.model === 'FTDX-3000';
+        const antennaPorts: Array<1 | 2 | 3> =
+          state.model === 'FTDX-3000' ? [1, 2, 3] : [1, 2];
+        return (
       <div className="grid grid-cols-1 md:grid-cols-12 gap-5 pt-4 border-t border-[#1D2534]">
         <div
           className={
-            state.model === 'FTX-1' && state.ftx1HeadType === 'optima'
+            hasAntennaSwitch
               ? 'md:col-span-5'
               : 'md:col-span-7'
           }
@@ -145,7 +152,7 @@ export const DspControlDeck: React.FC<DspControlDeckProps> = ({ state, onAction 
           </div>
         </div>
 
-        {state.model === 'FTX-1' && state.ftx1HeadType === 'optima' && (
+        {hasAntennaSwitch && (
           <div className="md:col-span-3 flex flex-col justify-between">
             <div className="flex items-center justify-between mb-2">
               <span className="text-xs font-semibold text-slate-300">HF Antenna</span>
@@ -153,15 +160,15 @@ export const DspControlDeck: React.FC<DspControlDeckProps> = ({ state, onAction 
                 ANT {state.antennaPort}
               </span>
             </div>
-            <div className="grid grid-cols-2 gap-1.5">
-              {([1, 2] as const).map((port) => {
+            <div className={`grid gap-1.5 ${antennaPorts.length === 3 ? 'grid-cols-3' : 'grid-cols-2'}`}>
+              {antennaPorts.map((port) => {
                 const active = state.antennaPort === port;
                 return (
                   <button
                     key={port}
                     type="button"
                     onClick={() => onAction('setAntenna', { port })}
-                    className={`py-2 px-2 text-xs font-mono font-semibold rounded border transition-colors whitespace-nowrap cursor-pointer ${
+                    className={`py-2 px-1.5 text-xs font-mono font-semibold rounded border transition-colors whitespace-nowrap cursor-pointer ${
                       active
                         ? 'bg-sky-500/20 border-sky-400 text-sky-300'
                         : 'bg-[#161C27] hover:bg-[#1E2736] border-[#242E40] text-slate-300'
@@ -177,7 +184,7 @@ export const DspControlDeck: React.FC<DspControlDeckProps> = ({ state, onAction 
 
         <div
           className={`${
-            state.model === 'FTX-1' && state.ftx1HeadType === 'optima'
+            hasAntennaSwitch
               ? 'md:col-span-4'
               : 'md:col-span-5'
           } flex flex-col justify-between`}
@@ -231,6 +238,8 @@ export const DspControlDeck: React.FC<DspControlDeckProps> = ({ state, onAction 
           </div>
         </div>
       </div>
+        );
+      })()}
 
       {/* VHF / UHF / 10m / 6m Repeater Shift, Offset & CTCSS/DCS Tone Squelch */}
       <div className="pt-4 border-t border-[#1D2534] space-y-4">

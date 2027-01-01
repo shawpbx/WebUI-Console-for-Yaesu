@@ -48,6 +48,25 @@ export const DEFAULT_PROFILES: RadioProfile[] = [
     txTimeoutSec: 180,
     squelchGateMode: 'auto',
   },
+  {
+    id: 'ftdx3000-shack',
+    name: 'Yaesu FTDX-3000',
+    model: 'FTDX-3000',
+    transport: 'virtual',
+    enhancedPort: '/dev/serial/by-id/usb-Silicon_Labs_CP2105_Dual_USB_to_UART_Bridge_Controller_FTDX3000-if00-port0',
+    standardPort: '/dev/serial/by-id/usb-Silicon_Labs_CP2105_Dual_USB_to_UART_Bridge_Controller_FTDX3000-if01-port0',
+    baudRate: 38400,
+    stopBits: 2,
+    pttKeyingPin: 'RTS',
+    cwKeyingPin: 'OFF',
+    alsaCaptureDevice: 'plughw:3,0',
+    alsaPlaybackDevice: 'plughw:3,0',
+    ftx1HeadType: 'optima',
+    autoInformation: true,
+    autoPowerOffMinutes: 0,
+    txTimeoutSec: 180,
+    squelchGateMode: 'auto',
+  },
 ];
 
 export function validateProfilePatch(
@@ -59,7 +78,7 @@ export function validateProfilePatch(
   if (typeof patch.name === 'string' && patch.name.trim().length > 0 && patch.name.length <= 64) {
     next.name = patch.name.trim();
   }
-  if (patch.model === 'FT-710' || patch.model === 'FTX-1') {
+  if (patch.model === 'FT-710' || patch.model === 'FTX-1' || patch.model === 'FTDX-3000') {
     next.model = patch.model;
   }
   if (patch.transport === 'serial' || patch.transport === 'virtual') {
@@ -78,7 +97,13 @@ export function validateProfilePatch(
       next.standardPort = trimmed;
     }
   }
-  if (patch.baudRate === 38400 || patch.baudRate === 115200) {
+  if (
+    patch.baudRate === 4800 ||
+    patch.baudRate === 9600 ||
+    patch.baudRate === 19200 ||
+    patch.baudRate === 38400 ||
+    patch.baudRate === 115200
+  ) {
     next.baudRate = patch.baudRate;
   }
   if (patch.stopBits === 1 || patch.stopBits === 2) {
@@ -122,12 +147,21 @@ export async function loadProfiles(): Promise<RadioProfile[]> {
     const raw = await fs.readFile(PROFILES_FILE, 'utf8');
     const parsed = JSON.parse(raw);
     if (Array.isArray(parsed) && parsed.length > 0) {
-      return parsed.map((p: RadioProfile) => ({
+      const normalized: RadioProfile[] = parsed.map((p: RadioProfile) => ({
         ...p,
         autoPowerOffMinutes: typeof p.autoPowerOffMinutes === 'number' ? p.autoPowerOffMinutes : 0,
         txTimeoutSec: typeof p.txTimeoutSec === 'number' ? p.txTimeoutSec : 180,
         squelchGateMode: p.squelchGateMode === 'open' ? 'open' : 'auto',
       }));
+      // Automatically append FTDX-3000 profile for existing installations without overwriting user bindings
+      if (!normalized.some((p) => p.model === 'FTDX-3000')) {
+        const ftdxDefault = DEFAULT_PROFILES.find((p) => p.model === 'FTDX-3000');
+        if (ftdxDefault) {
+          normalized.push({ ...ftdxDefault });
+          await saveProfiles(normalized);
+        }
+      }
+      return normalized;
     }
   } catch {
     // Initialize defaults on first boot

@@ -1,7 +1,7 @@
-export type RadioModel = 'FT-710' | 'FTX-1';
+export type RadioModel = 'FT-710' | 'FTX-1' | 'FTDX-3000';
 export type TransportMode = 'serial' | 'virtual';
 export type KeyingPin = 'OFF' | 'RTS' | 'DTR';
-export type BaudRate = 38400 | 115200;
+export type BaudRate = 4800 | 9600 | 19200 | 38400 | 115200;
 export type RepeaterShift = 'simplex' | 'plus' | 'minus';
 export type ToneMode = 'off' | 'enc' | 'tsq' | 'dcs';
 export type SquelchGateMode = 'auto' | 'open';
@@ -122,7 +122,7 @@ export interface RadioState {
   attenuator: 0 | 1 | 2 | 3;
   agcMode: 0 | 1 | 2 | 3 | 4;
   atuState: 'off' | 'on' | 'tuning';
-  antennaPort: 1 | 2;
+  antennaPort: 1 | 2 | 3;
   repeaterShift: RepeaterShift;
   repeaterOffsetKHz: number;
   toneMode: ToneMode;

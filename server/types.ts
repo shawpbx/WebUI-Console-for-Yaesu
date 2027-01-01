@@ -1,10 +1,10 @@
-export type RadioModel = 'FT-710' | 'FTX-1';
+export type RadioModel = 'FT-710' | 'FTX-1' | 'FTDX-3000';
 
 export type TransportMode = 'serial' | 'virtual';
 
 export type KeyingPin = 'OFF' | 'RTS' | 'DTR';
 
-export type BaudRate = 38400 | 115200;
+export type BaudRate = 4800 | 9600 | 19200 | 38400 | 115200;
 
 export type RepeaterShift = 'simplex' | 'plus' | 'minus';
 
@@ -128,7 +128,7 @@ export interface RadioState {
   attenuator: 0 | 1 | 2 | 3; // RA0: 0=OFF, 1=ON/6dB, 2=12dB, 3=18dB
   agcMode: 0 | 1 | 2 | 3 | 4; // GT0: 0=OFF, 1=FAST, 2=MID, 3=SLOW, 4=AUTO
   atuState: 'off' | 'on' | 'tuning';
-  antennaPort: 1 | 2; // FTX-1 Optima SPA-1 HF ANT SELECT (EX030704)
+  antennaPort: 1 | 2 | 3; // FTX-1 Optima SPA-1 (1-2 via EX030704) or FTDX-3000 (1-3 via AN0)
   repeaterShift: RepeaterShift; // OS0: 0=simplex, 1=plus, 2=minus
   repeaterOffsetKHz: number; // Band-plan or custom offset in kHz (100/500/600/5000)
   toneMode: ToneMode; // CT0: off, enc, tsq, dcs

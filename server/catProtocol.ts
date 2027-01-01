@@ -96,16 +96,18 @@ export function padNumber(val: number, width: number): string {
 
 export function clampFrequency(hz: number, model: RadioModel): number {
   const min = 30_000;
-  const max = model === 'FTX-1' ? 470_000_000 : 75_000_000;
+  const max = model === 'FTX-1' ? 470_000_000 : model === 'FTDX-3000' ? 56_000_000 : 75_000_000;
   return Math.max(min, Math.min(max, Math.round(hz)));
 }
 
 export function buildSetFreqA(hz: number, model: RadioModel): string {
-  return `FA${padNumber(clampFrequency(hz, model), 9)};`;
+  const width = model === 'FTDX-3000' ? 8 : 9;
+  return `FA${padNumber(clampFrequency(hz, model), width)};`;
 }
 
 export function buildSetFreqB(hz: number, model: RadioModel): string {
-  return `FB${padNumber(clampFrequency(hz, model), 9)};`;
+  const width = model === 'FTDX-3000' ? 8 : 9;
+  return `FB${padNumber(clampFrequency(hz, model), width)};`;
 }
 
 export function buildSetMode(vfo: 0 | 1, mode: RadioModeCode): string {
@@ -129,15 +131,45 @@ export function buildSetPower(
   return `PC${padNumber(clamped, 3)};`;
 }
 
-export function buildSetFilterWidth(code: number, vfo: 0 | 1 = 0): string {
-  const clamped = Math.max(0, Math.min(23, Math.round(code)));
+export function buildSetFilterWidth(
+  code: number,
+  vfo: 0 | 1 = 0,
+  model: RadioModel = 'FT-710'
+): string {
+  const maxCode = model === 'FTDX-3000' ? 21 : 23;
+  const clamped = Math.max(0, Math.min(maxCode, Math.round(code)));
+  // FTDX-3000 uses SH0XX; (2 digits); FT-710 / FTX-1 use SH00XX;
+  if (model === 'FTDX-3000') {
+    return `SH${vfo}${padNumber(clamped, 2)};`;
+  }
   return `SH${vfo}0${padNumber(clamped, 2)};`;
 }
 
-export function buildSetIfShift(hz: number, vfo: 0 | 1 = 0): string {
+export function buildSetIfShift(
+  hz: number,
+  vfo: 0 | 1 = 0,
+  model: RadioModel = 'FT-710'
+): string {
   const clamped = Math.max(-1200, Math.min(1200, Math.round(hz / 20) * 20));
   const sign = clamped < 0 ? '-' : '+';
+  // FTDX-3000 uses IS0+0000; / IS0-0000;; FT-710 / FTX-1 use IS00+0000;
+  if (model === 'FTDX-3000') {
+    return `IS${vfo}${sign}${padNumber(Math.abs(clamped), 4)};`;
+  }
   return `IS${vfo}0${sign}${padNumber(Math.abs(clamped), 4)};`;
+}
+
+export function buildSelectBand(code: string, model: RadioModel): string {
+  // FTDX-3000 uses BSXX; (2-digit band code); FT-710 / FTX-1 use BS0XX;
+  return model === 'FTDX-3000' ? `BS${code};` : `BS0${code};`;
+}
+
+export function buildSetSplit(enabled: boolean, model: RadioModel): string[] {
+  // FTDX-3000 uses FT3; (TX on VFO-B / Split ON) and FT2; (TX on VFO-A / Split OFF)
+  if (model === 'FTDX-3000') {
+    return [enabled ? 'FT3;' : 'FT2;'];
+  }
+  return [`ST${enabled ? '1' : '0'};`, `FT${enabled ? '1' : '0'};`];
 }
 
 export function buildSetDnr(level: number, model: RadioModel, vfo: 0 | 1 = 0): string[] {
@@ -170,7 +202,12 @@ export function buildSetAtu(
   return `AC${p1}${p2}${p3};`;
 }
 
-export function buildSetAntenna(port: 1 | 2): string {
+export function buildSetAntenna(port: 1 | 2 | 3, model: RadioModel = 'FTX-1'): string {
+  if (model === 'FTDX-3000') {
+    // FTDX-3000 CAT Manual: AN01; (ANT1), AN02; (ANT2), AN03; (ANT3)
+    const p = port === 3 ? '3' : port === 2 ? '2' : '1';
+    return `AN0${p};`;
+  }
   // FTX-1 CAT Manual (2507-B) p.9 & Table 3 p.13:
   // EX 03 (OPERATION SETTING) 07 (OPTION) 04 (HF ANT SELECT): 0 = ANT1, 1 = ANT2
   return port === 2 ? 'EX0307041;' : 'EX0307040;';
@@ -223,6 +260,12 @@ export function getRepeaterOffsetExCode(model: RadioModel, band: RepeaterBandId)
     if (band === '6m') return '010317';
     if (band === '2m') return '010318';
     if (band === '70cm') return '010319';
+    return null;
+  }
+  if (model === 'FTDX-3000') {
+    // FTDX-3000 Menu 085 = 28 MHz RPT SHIFT, Menu 086 = 50 MHz RPT SHIFT
+    if (band === '10m') return '085';
+    if (band === '6m') return '086';
     return null;
   }
   // FT-710 CAT Manual (01 RADIO SETTING -> 03 MODE FM): 10=28MHz, 11=50MHz
@@ -327,7 +370,8 @@ export function buildWriteMemoryChannel(
   model: RadioModel
 ): string {
   const ch = Math.max(1, Math.min(99, Math.round(channel)));
-  const freqStr = padNumber(clampFrequency(frequencyHz, model), 9);
+  const freqWidth = model === 'FTDX-3000' ? 8 : 9;
+  const freqStr = padNumber(clampFrequency(frequencyHz, model), freqWidth);
   // MR/MW P8 tone code: 0=OFF, 1=CTCSS ENC/DEC (TSQ), 2=CTCSS ENC, 3=DCS
   const toneCode =
     toneMode === 'tsq' ? '1' : toneMode === 'enc' ? '2' : toneMode === 'dcs' ? '3' : '0';
@@ -342,16 +386,18 @@ export function parseMemoryReadFrame(
 ): MemoryChannel | null {
   if (!frame.endsWith(';') || !frame.toUpperCase().startsWith('MR')) return null;
   const args = frame.slice(2, -1);
-  // FTX-1: 5-digit ch + 9-digit freq + 5 clar + 1 rxClar + 1 txClar + 1 mode + 1 memFlag + 1 tone + 2 fixed + 1 shift = 27 chars
-  // FT-710: 3-digit ch + ... = 25 chars
+  // FTX-1: 5-digit ch + 9-digit freq + 13 tail = 27 chars
+  // FT-710: 3-digit ch + 9-digit freq + 13 tail = 25 chars
+  // FTDX-3000: 3-digit ch + 8-digit freq + 13 tail = 24 chars
   const chLen = model === 'FTX-1' && args.length >= 27 ? 5 : 3;
-  if (args.length < chLen + 22) return null;
+  const freqLen = model === 'FTDX-3000' || args.length === 24 ? 8 : 9;
+  if (args.length < chLen + freqLen + 13) return null;
 
   const chStr = args.slice(0, chLen);
   const channel = parseInt(chStr, 10);
   if (Number.isNaN(channel) || channel < 1 || channel > 99) return null;
 
-  const freqHz = parseInt(args.slice(chLen, chLen + 9), 10);
+  const freqHz = parseInt(args.slice(chLen, chLen + freqLen), 10);
   if (Number.isNaN(freqHz) || freqHz <= 0) {
     return {
       channel,
@@ -364,10 +410,11 @@ export function parseMemoryReadFrame(
     };
   }
 
-  const modeChar = args[chLen + 16]?.toUpperCase() as RadioModeCode;
+  const tailOffset = chLen + freqLen;
+  const modeChar = args[tailOffset + 7]?.toUpperCase() as RadioModeCode;
   const mode: RadioModeCode = MODE_LABELS[modeChar] ? modeChar : '4';
-  const toneChar = args[chLen + 18];
-  const shiftChar = args[chLen + 21];
+  const toneChar = args[tailOffset + 9];
+  const shiftChar = args[tailOffset + 12];
 
   const toneMode: ToneMode =
     toneChar === '1'
@@ -524,8 +571,14 @@ export function parseCatResponse(
       return null;
     }
     case 'FT': {
-      if (args === '0' || args === '1') {
-        return { txOnSub: args === '1', split: args === '1' ? true : state.split };
+      if (args === '0' || args === '2') {
+        return {
+          txOnSub: false,
+          ...(state.model === 'FTDX-3000' ? { split: false } : {}),
+        };
+      }
+      if (args === '1' || args === '3') {
+        return { txOnSub: true, split: true };
       }
       return null;
     }
@@ -554,11 +607,28 @@ export function parseCatResponse(
       }
       return null;
     }
+    case 'AN': {
+      // FTDX-3000 Antenna Selector: AN01; (ANT1), AN02; (ANT2), AN03; (ANT3)
+      if (args.length >= 2 && args[0] === '0') {
+        const p = parseInt(args[1], 10);
+        if (p === 1 || p === 2 || p === 3) {
+          return { antennaPort: p };
+        }
+      }
+      return null;
+    }
     case 'EX': {
       // FTX-1 Optima SPA-1 HF ANT SELECT: EX0307040; (ANT1) / EX0307041; (ANT2)
       if (args.startsWith('030704') && args.length >= 7) {
         if (args[6] === '0') return { antennaPort: 1 };
         if (args[6] === '1') return { antennaPort: 2 };
+      }
+      // FTDX-3000 Repeater shift offset readback (Menu 085 = 28MHz, Menu 086 = 50MHz)
+      if ((args.startsWith('085') || args.startsWith('086')) && args.length >= 7) {
+        const val = parseInt(args.slice(3, 7), 10);
+        if (!Number.isNaN(val)) {
+          return { repeaterOffsetKHz: val };
+        }
       }
       // Repeater shift offset frequency readback (FTX-1: 010316-010319; FT-710: 010310-010311)
       if (args.length >= 10) {
@@ -635,8 +705,10 @@ export function parseCatResponse(
       return null;
     }
     case 'SH': {
-      if (args.length >= 4 && args[0] === '0') {
-        const code = parseInt(args.slice(2, 4), 10);
+      if (args.length >= 3 && args[0] === '0') {
+        // FTDX-3000: SH0XX; (3 chars); FT-710 / FTX-1: SH00XX; (4 chars)
+        const codeStr = args.length >= 4 ? args.slice(2, 4) : args.slice(1, 3);
+        const code = parseInt(codeStr, 10);
         if (!Number.isNaN(code)) {
           return {
             filterWidthCode: code,
@@ -653,9 +725,11 @@ export function parseCatResponse(
       return null;
     }
     case 'IS': {
-      if (args.length >= 7 && args[0] === '0') {
-        const sign = args[2] === '-' ? -1 : 1;
-        const val = parseInt(args.slice(3, 7), 10);
+      if (args.length >= 6 && args[0] === '0') {
+        // FTDX-3000: IS0+0000; (6 chars); FT-710 / FTX-1: IS00+0000; (7 chars)
+        const signIdx = args.length >= 7 ? 2 : 1;
+        const sign = args[signIdx] === '-' ? -1 : 1;
+        const val = parseInt(args.slice(signIdx + 1, signIdx + 5), 10);
         if (!Number.isNaN(val)) {
           return { ifShiftHz: sign * val };
         }

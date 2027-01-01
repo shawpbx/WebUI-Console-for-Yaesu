@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import {
   AlertTriangle,
   Clock,
+  Keyboard,
   Mic,
   MicOff,
   RadioTower,
@@ -12,6 +13,7 @@ import {
   VolumeX,
 } from 'lucide-react';
 import type { CatLogEntry, RadioState } from '../types';
+import { PTT_KEY_PRESETS, type PttKeybindConfig } from '../utils/pttKeybind';
 
 const TX_TOT_PRESETS: Array<{ label: string; seconds: number }> = [
   { label: 'Off', seconds: 0 },
@@ -38,6 +40,11 @@ interface AudioPttDeckProps {
   txLevel: number;
   wsRttMs: number | null;
   catLog: CatLogEntry[];
+  pttKeybind: PttKeybindConfig;
+  pttCapturingSlot: 'ptt' | 'mox' | null;
+  pttKeyHeld: boolean;
+  onUpdatePttKeybind: (patch: Partial<PttKeybindConfig>) => void;
+  onSetPttCapturingSlot: (slot: 'ptt' | 'mox' | null) => void;
   onToggleAudio: () => void;
   onArmMic: () => void;
   onPttChange: (active: boolean, mode: 'ptt' | 'mox') => void;
@@ -53,12 +60,18 @@ export const AudioPttDeck: React.FC<AudioPttDeckProps> = ({
   txLevel,
   wsRttMs,
   catLog,
+  pttKeybind,
+  pttCapturingSlot,
+  pttKeyHeld,
+  onUpdatePttKeybind,
+  onSetPttCapturingSlot,
   onToggleAudio,
   onArmMic,
   onPttChange,
   onAction,
 }) => {
   const [showCatTerminal, setShowCatTerminal] = useState(false);
+  const [showQx18Config, setShowQx18Config] = useState(false);
   const [rawCatInput, setRawCatInput] = useState('');
 
   const handleRawCatSubmit = (e: React.FormEvent) => {
@@ -231,6 +244,169 @@ export const AudioPttDeck: React.FC<AudioPttDeckProps> = ({
               );
             })}
           </div>
+        </div>
+
+        {/* QX-18 USB Speaker-Mic / HID Physical PTT Keybind */}
+        <div className="pt-3 border-t border-[#1D2534] space-y-2.5">
+          <div className="flex items-center justify-between gap-2 text-xs">
+            <button
+              type="button"
+              onClick={() => {
+                if (showQx18Config) onSetPttCapturingSlot(null);
+                setShowQx18Config((prev) => !prev);
+              }}
+              className="flex items-center gap-1.5 text-slate-300 hover:text-sky-300 font-medium transition-colors cursor-pointer"
+            >
+              <Keyboard className="w-3.5 h-3.5 text-sky-400" />
+              <span>QX-18 / HID PTT Keybind</span>
+            </button>
+            <div className="flex items-center gap-2 font-mono">
+              <span
+                className={`text-[11px] font-semibold ${
+                  pttKeyHeld
+                    ? 'text-rose-400'
+                    : pttKeybind.enabled
+                      ? 'text-sky-300'
+                      : 'text-slate-500'
+                }`}
+              >
+                {pttKeyHeld
+                  ? `● TX (${pttKeybind.pttLabel})`
+                  : pttKeybind.enabled
+                    ? `${pttKeybind.pttLabel}${pttKeybind.moxCode ? ` · ${pttKeybind.moxLabel}` : ''}`
+                    : 'OFF'}
+              </span>
+              <button
+                type="button"
+                onClick={() => {
+                  if (showQx18Config) onSetPttCapturingSlot(null);
+                  setShowQx18Config((prev) => !prev);
+                }}
+                className="text-[11px] text-slate-400 hover:text-slate-200 underline cursor-pointer"
+              >
+                {showQx18Config ? 'Hide' : 'Bind'}
+              </button>
+            </div>
+          </div>
+
+          {showQx18Config && (
+            <div className="bg-[#0B0F17] border border-[#1E2736] rounded p-3 space-y-2.5 text-xs">
+              <div className="flex items-center justify-between gap-2">
+                <button
+                  type="button"
+                  onClick={() => onUpdatePttKeybind({ enabled: !pttKeybind.enabled })}
+                  className={`px-2.5 py-1 text-[11px] font-mono font-semibold rounded border cursor-pointer ${
+                    pttKeybind.enabled
+                      ? 'bg-emerald-500/20 border-emerald-400 text-emerald-300'
+                      : 'bg-[#161C27] border-[#242E40] text-slate-400'
+                  }`}
+                >
+                  {pttKeybind.enabled ? 'HID PTT Enabled' : 'HID PTT Disabled'}
+                </button>
+                <div className="grid grid-cols-2 gap-1">
+                  <button
+                    type="button"
+                    onClick={() => onUpdatePttKeybind({ mode: 'momentary' })}
+                    className={`px-2 py-1 text-[11px] font-mono font-semibold rounded border cursor-pointer ${
+                      pttKeybind.mode === 'momentary'
+                        ? 'bg-sky-500/20 border-sky-400 text-sky-300'
+                        : 'bg-[#161C27] border-[#242E40] text-slate-400'
+                    }`}
+                  >
+                    Hold
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => onUpdatePttKeybind({ mode: 'toggle' })}
+                    className={`px-2 py-1 text-[11px] font-mono font-semibold rounded border cursor-pointer ${
+                      pttKeybind.mode === 'toggle'
+                        ? 'bg-sky-500/20 border-sky-400 text-sky-300'
+                        : 'bg-[#161C27] border-[#242E40] text-slate-400'
+                    }`}
+                  >
+                    Toggle
+                  </button>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-2 gap-1.5">
+                <button
+                  type="button"
+                  onClick={() =>
+                    onSetPttCapturingSlot(pttCapturingSlot === 'ptt' ? null : 'ptt')
+                  }
+                  className={`py-1.5 px-2 text-[11px] font-mono font-semibold rounded border transition-colors cursor-pointer ${
+                    pttCapturingSlot === 'ptt'
+                      ? 'bg-amber-500/20 border-amber-400 text-amber-200'
+                      : 'bg-[#161C27] hover:bg-[#1E2736] border-[#263247] text-slate-200'
+                  }`}
+                >
+                  {pttCapturingSlot === 'ptt'
+                    ? 'Press QX-18 PTT1...'
+                    : `PTT1: ${pttKeybind.pttLabel}`}
+                </button>
+                <div className="flex gap-1">
+                  <button
+                    type="button"
+                    onClick={() =>
+                      onSetPttCapturingSlot(pttCapturingSlot === 'mox' ? null : 'mox')
+                    }
+                    className={`flex-1 py-1.5 px-2 text-[11px] font-mono font-semibold rounded border transition-colors cursor-pointer ${
+                      pttCapturingSlot === 'mox'
+                        ? 'bg-amber-500/20 border-amber-400 text-amber-200'
+                        : 'bg-[#161C27] hover:bg-[#1E2736] border-[#263247] text-slate-300'
+                    }`}
+                  >
+                    {pttCapturingSlot === 'mox'
+                      ? 'Press PTT2...'
+                      : `PTT2: ${pttKeybind.moxLabel}`}
+                  </button>
+                  {pttKeybind.moxCode && (
+                    <button
+                      type="button"
+                      onClick={() => onUpdatePttKeybind({ moxCode: '', moxLabel: 'None' })}
+                      className="px-2 py-1.5 text-[11px] font-mono rounded bg-[#161C27] hover:bg-rose-950/50 border border-[#263247] text-slate-400 hover:text-rose-300 cursor-pointer"
+                      title="Clear secondary PTT2 / MOX key"
+                    >
+                      ×
+                    </button>
+                  )}
+                </div>
+              </div>
+
+              <div className="grid grid-cols-3 gap-1">
+                {PTT_KEY_PRESETS.map((preset) => {
+                  const active = pttKeybind.pttCode === preset.code;
+                  return (
+                    <button
+                      key={preset.code}
+                      type="button"
+                      onClick={() => {
+                        onSetPttCapturingSlot(null);
+                        onUpdatePttKeybind({
+                          pttCode: preset.code,
+                          pttLabel: preset.label,
+                          enabled: true,
+                        });
+                      }}
+                      title={preset.hint}
+                      className={`py-1 px-1.5 text-[10px] font-mono font-semibold rounded border transition-colors whitespace-nowrap cursor-pointer ${
+                        active
+                          ? 'bg-sky-500/20 border-sky-400 text-sky-300'
+                          : 'bg-[#131924] hover:bg-[#1C2535] border-[#222C3E] text-slate-300'
+                      }`}
+                    >
+                      {preset.label}
+                    </button>
+                  );
+                })}
+              </div>
+
+              <p className="text-[11px] text-slate-400 leading-snug">
+                Click PTT1, then squeeze your QX-18 USB mic button (or foot switch) to bind automatically. Unkeys immediately if window focus is lost.
+              </p>
+            </div>
+          )}
         </div>
 
         <div className="flex items-center justify-between text-xs font-mono text-slate-400 pt-2 border-t border-[#1D2534]">
@@ -433,7 +609,7 @@ export const AudioPttDeck: React.FC<AudioPttDeckProps> = ({
                 title={
                   state.model === 'FTX-1'
                     ? 'Automatically mute RX USB audio when FTX-1 RI0; P8 reports SQL Closed (0) and unmute on SQL Open (1)'
-                    : 'Automatically mute RX USB audio when FT-710 BY; reports squelch/TSQ closed (BY00;)'
+                    : 'Automatically mute RX USB audio when FT-710 / FTDX-3000 BY; reports squelch/TSQ closed (BY00;)'
                 }
                 className={`py-1.5 px-2 text-[11px] font-mono font-semibold rounded border transition-colors whitespace-nowrap cursor-pointer ${
                   state.squelchGateMode === 'auto'

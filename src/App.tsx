@@ -7,6 +7,7 @@ import {
   RefreshCw,
   RotateCcw,
   Settings,
+  Tablet,
   Timer,
   Wifi,
   WifiOff,
@@ -15,12 +16,28 @@ import { AudioPttDeck } from './components/AudioPttDeck';
 import { DspControlDeck } from './components/DspControlDeck';
 import { HardwareSetupModal, type SetupModalTab } from './components/HardwareSetupModal';
 import { LoginScreen } from './components/LoginScreen';
+import { MaestroConsole } from './components/MaestroConsole';
 import { MemoryDrawer } from './components/MemoryDrawer';
 import { MeterPanel } from './components/MeterPanel';
 import { RadioSettingsModal } from './components/RadioSettingsModal';
 import { VfoDisplay } from './components/VfoDisplay';
 import type { CatLogEntry, MemoryChannel, RadioProfile, RadioState } from './types';
 import { WebRigAudioEngine } from './utils/audioEngine';
+import { usePttKeybind } from './utils/pttKeybind';
+
+const VIEW_MODE_STORAGE_KEY = 'yaesu_scu_view_mode_v1';
+
+function getInitialMaestroMode(): boolean {
+  try {
+    const params = new URLSearchParams(window.location.search);
+    const paramMode = params.get('mode')?.toLowerCase();
+    if (paramMode === 'maestro' || paramMode === 'touch') return true;
+    if (paramMode === 'desktop') return false;
+    return window.localStorage.getItem(VIEW_MODE_STORAGE_KEY) === 'maestro';
+  } catch {
+    return false;
+  }
+}
 
 const AUTO_OFF_PRESETS: Array<{ label: string; minutes: number }> = [
   { label: 'Off', minutes: 0 },
@@ -63,6 +80,7 @@ export default function App() {
   const [micError, setMicError] = useState<string | null>(null);
   const [vuLevels, setVuLevels] = useState({ rx: 0, tx: 0 });
   const [confirmPowerOff, setConfirmPowerOff] = useState(false);
+  const [maestroMode, setMaestroMode] = useState<boolean>(() => getInitialMaestroMode());
 
   const wsRef = useRef<WebSocket | null>(null);
   const audioRef = useRef<WebRigAudioEngine | null>(null);
@@ -255,10 +273,36 @@ export default function App() {
     }
   };
 
-  const handlePttChange = (active: boolean, mode: 'ptt' | 'mox') => {
-    audioRef.current?.setTxActive(active);
-    sendAction('setPtt', { active, mode });
-  };
+  const handlePttChange = useCallback(
+    (active: boolean, mode: 'ptt' | 'mox') => {
+      audioRef.current?.setTxActive(active);
+      sendAction('setPtt', { active, mode });
+    },
+    [sendAction]
+  );
+
+  const setViewMode = useCallback((nextMaestro: boolean) => {
+    setMaestroMode(nextMaestro);
+    try {
+      window.localStorage.setItem(VIEW_MODE_STORAGE_KEY, nextMaestro ? 'maestro' : 'desktop');
+      const url = new URL(window.location.href);
+      if (nextMaestro) {
+        url.searchParams.set('mode', 'maestro');
+      } else {
+        url.searchParams.delete('mode');
+      }
+      window.history.replaceState({}, '', url.toString());
+    } catch {
+      // Ignore history/storage errors
+    }
+  }, []);
+
+  const pttKeybind = usePttKeybind({
+    powerOn: Boolean(token && state?.powerOn),
+    txActive: Boolean(state?.txActive),
+    moxActive: Boolean(state?.moxActive),
+    onPttChange: handlePttChange,
+  });
 
   const handleSelectProfile = async (profileId: string) => {
     if (!token || profileId === state?.profileId) return;
@@ -313,6 +357,66 @@ export default function App() {
 
   const activeProfile = profiles.find((p) => p.id === state?.profileId);
 
+  if (maestroMode && state) {
+    return (
+      <>
+        <MaestroConsole
+          state={state}
+          profiles={profiles}
+          memories={memories}
+          wsConnected={wsConnected}
+          audioEnabled={audioEnabled}
+          micArmed={micArmed}
+          analyser={audioRef.current?.getAnalyser() ?? null}
+          pttKeybind={pttKeybind.config}
+          pttCapturingSlot={pttKeybind.capturingSlot}
+          pttKeyHeld={pttKeybind.keyHeld}
+          onUpdatePttKeybind={pttKeybind.updateConfig}
+          onSetPttCapturingSlot={pttKeybind.setCapturingSlot}
+          onSelectProfile={handleSelectProfile}
+          onAction={sendAction}
+          onToggleAudio={handleToggleAudio}
+          onArmMic={handleArmMic}
+          onPttChange={handlePttChange}
+          onOpenMemories={() => setMemoryDrawerOpen(true)}
+          onOpenConfig={() => {
+            setSetupTab('profiles');
+            setSetupOpen(true);
+          }}
+          onExitMaestro={() => setViewMode(false)}
+        />
+
+        <HardwareSetupModal
+          open={setupOpen}
+          initialTab={setupTab}
+          token={token}
+          profiles={profiles}
+          activeProfileId={state.profileId}
+          onClose={() => setSetupOpen(false)}
+          onProfilesUpdated={setProfiles}
+          onSelectProfile={(id) => {
+            handleSelectProfile(id);
+            setSetupOpen(false);
+          }}
+        />
+
+        <RadioSettingsModal
+          open={radioGuideOpen}
+          activeModel={state.model}
+          onClose={() => setRadioGuideOpen(false)}
+        />
+
+        <MemoryDrawer
+          open={memoryDrawerOpen}
+          state={state}
+          memories={memories}
+          onClose={() => setMemoryDrawerOpen(false)}
+          onAction={sendAction}
+        />
+      </>
+    );
+  }
+
   return (
     <div className="min-h-screen bg-[#0A0D12] text-slate-100 flex flex-col">
       {/* Three-Zone Top Bar */}
@@ -341,6 +445,15 @@ export default function App() {
               </button>
             );
           })}
+          <button
+            type="button"
+            onClick={() => setViewMode(true)}
+            className="whitespace-nowrap shrink-0 text-sky-400 hover:text-sky-300 font-semibold transition-colors cursor-pointer flex items-center gap-1"
+            title="Switch to 1024x600 Touch Console (Maestro Mode)"
+          >
+            <Tablet className="w-3.5 h-3.5" />
+            Maestro 7&quot;
+          </button>
           <button
             type="button"
             onClick={() => {
@@ -414,7 +527,7 @@ export default function App() {
                 className="inline-flex items-center gap-1 text-sky-400 hover:text-sky-300 underline-offset-2 hover:underline cursor-pointer"
               >
                 <BookOpen className="w-3.5 h-3.5" />
-                FTX-1 / FT-710 Menu Settings
+                FTX-1 / FT-710 / FTDX-3000 Menu Settings
               </button>
             </div>
             <div className="flex flex-wrap items-center gap-3">
@@ -666,6 +779,11 @@ export default function App() {
                   txLevel={vuLevels.tx}
                   wsRttMs={wsRttMs}
                   catLog={catLog}
+                  pttKeybind={pttKeybind.config}
+                  pttCapturingSlot={pttKeybind.capturingSlot}
+                  pttKeyHeld={pttKeybind.keyHeld}
+                  onUpdatePttKeybind={pttKeybind.updateConfig}
+                  onSetPttCapturingSlot={pttKeybind.setCapturingSlot}
                   onToggleAudio={handleToggleAudio}
                   onArmMic={handleArmMic}
                   onPttChange={handlePttChange}

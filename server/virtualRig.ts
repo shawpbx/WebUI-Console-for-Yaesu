@@ -33,7 +33,7 @@ export class VirtualYaesuRig extends EventEmitter {
   private attenuator: 0 | 1 | 2 | 3 = 0;
   private agc: 0 | 1 | 2 | 3 | 4 = 4;
   private atuState: 0 | 1 | 2 | 3 = 1;
-  private antennaPort: 1 | 2 = 1;
+  private antennaPort: 1 | 2 | 3 = 1;
   private repeaterShift: RepeaterShift = 'simplex';
   private repeaterOffsetsKHz: Record<'10m' | '6m' | '2m' | '70cm', number> = {
     '10m': 100,
@@ -69,6 +69,12 @@ export class VirtualYaesuRig extends EventEmitter {
       this.toneMode = 'enc';
       this.ctcssIndex = 8; // 88.5 Hz
       this.powerWatts = profile.ftx1HeadType === 'field' ? 10 : 50;
+    } else if (profile.model === 'FTDX-3000') {
+      this.vfoA = 14_250_000;
+      this.vfoB = 14_255_000;
+      this.modeA = '2'; // USB
+      this.modeB = '2'; // USB
+      this.powerWatts = 100;
     } else {
       this.vfoA = 7_074_000;
       this.vfoB = 7_185_000;
@@ -109,12 +115,16 @@ export class VirtualYaesuRig extends EventEmitter {
     }
   }
 
+  private freqWidth(): number {
+    return this.profile.model === 'FTDX-3000' ? 8 : 9;
+  }
+
   private formatMemoryRead(ch: number): string | null {
     const m = this.memories.get(ch);
     if (!m) return null;
     const isFtx1 = this.profile.model === 'FTX-1';
     const chStr = isFtx1 ? padNumber(m.channel, 5) : padNumber(m.channel, 3);
-    const freqStr = padNumber(m.frequencyHz, 9);
+    const freqStr = padNumber(m.frequencyHz, this.freqWidth());
     const toneCode =
       m.toneMode === 'tsq' ? '1' : m.toneMode === 'enc' ? '2' : m.toneMode === 'dcs' ? '3' : '0';
     const shiftCode = m.shift === 'plus' ? '1' : m.shift === 'minus' ? '2' : '0';
@@ -134,7 +144,7 @@ export class VirtualYaesuRig extends EventEmitter {
     const isFtx1 = this.profile.model === 'FTX-1';
     respond(isFtx1 ? `MC0${padNumber(ch, 5)};` : `MC${padNumber(ch, 3)};`);
     if (isFtx1) respond('VM011;');
-    respond(`FA${padNumber(this.vfoA, 9)};`);
+    respond(`FA${padNumber(this.vfoA, this.freqWidth())};`);
     respond(`MD0${this.modeA};`);
     const shiftCode = this.repeaterShift === 'plus' ? '1' : this.repeaterShift === 'minus' ? '2' : '0';
     respond(`OS0${shiftCode};`);
@@ -205,10 +215,22 @@ export class VirtualYaesuRig extends EventEmitter {
 
     switch (cmd) {
       case 'ID':
-        respond(this.profile.model === 'FTX-1' ? 'ID0840;' : 'ID0800;');
+        respond(
+          this.profile.model === 'FTX-1'
+            ? 'ID0840;'
+            : this.profile.model === 'FTDX-3000'
+              ? 'ID0462;'
+              : 'ID0800;'
+        );
         break;
       case 'VE':
-        respond(this.profile.model === 'FTX-1' ? 'VE00112;' : 'VE00109;');
+        respond(
+          this.profile.model === 'FTX-1'
+            ? 'VE00112;'
+            : this.profile.model === 'FTDX-3000'
+              ? 'VE00125;'
+              : 'VE00109;'
+        );
         break;
       case 'AI':
         if (args === '') {
@@ -220,36 +242,36 @@ export class VirtualYaesuRig extends EventEmitter {
         break;
       case 'FA':
         if (args === '') {
-          respond(`FA${padNumber(this.vfoA, 9)};`);
+          respond(`FA${padNumber(this.vfoA, this.freqWidth())};`);
         } else {
           const hz = parseInt(args, 10);
           if (!Number.isNaN(hz)) {
             this.vfoA = hz;
-            if (this.aiEnabled) respond(`FA${padNumber(this.vfoA, 9)};`);
+            if (this.aiEnabled) respond(`FA${padNumber(this.vfoA, this.freqWidth())};`);
           }
         }
         break;
       case 'FB':
         if (args === '') {
-          respond(`FB${padNumber(this.vfoB, 9)};`);
+          respond(`FB${padNumber(this.vfoB, this.freqWidth())};`);
         } else {
           const hz = parseInt(args, 10);
           if (!Number.isNaN(hz)) {
             this.vfoB = hz;
-            if (this.aiEnabled) respond(`FB${padNumber(this.vfoB, 9)};`);
+            if (this.aiEnabled) respond(`FB${padNumber(this.vfoB, this.freqWidth())};`);
           }
         }
         break;
       case 'AB':
         this.vfoB = this.vfoA;
         this.modeB = this.modeA;
-        respond(`FB${padNumber(this.vfoB, 9)};`);
+        respond(`FB${padNumber(this.vfoB, this.freqWidth())};`);
         respond(`MD1${this.modeB};`);
         break;
       case 'BA':
         this.vfoA = this.vfoB;
         this.modeA = this.modeB;
-        respond(`FA${padNumber(this.vfoA, 9)};`);
+        respond(`FA${padNumber(this.vfoA, this.freqWidth())};`);
         respond(`MD0${this.modeA};`);
         break;
       case 'SV': {
@@ -259,25 +281,23 @@ export class VirtualYaesuRig extends EventEmitter {
         this.modeA = this.modeB;
         this.vfoB = tmpF;
         this.modeB = tmpM;
-        respond(`FA${padNumber(this.vfoA, 9)};`);
-        respond(`FB${padNumber(this.vfoB, 9)};`);
+        respond(`FA${padNumber(this.vfoA, this.freqWidth())};`);
+        respond(`FB${padNumber(this.vfoB, this.freqWidth())};`);
         respond(`MD0${this.modeA};`);
         respond(`MD1${this.modeB};`);
         break;
       }
       case 'BS': {
-        if (args.length >= 3) {
-          const vfo = args[0];
-          const code = args.slice(1, 3);
-          const band = BAND_SELECT_MAP.find((b) => b.code === code);
-          if (band) {
-            if (vfo === '0') {
-              this.vfoA = band.defaultHz;
-              respond(`FA${padNumber(this.vfoA, 9)};`);
-            } else {
-              this.vfoB = band.defaultHz;
-              respond(`FB${padNumber(this.vfoB, 9)};`);
-            }
+        const vfo = args.length >= 3 ? args[0] : '0';
+        const code = args.length >= 3 ? args.slice(1, 3) : args.slice(0, 2);
+        const band = BAND_SELECT_MAP.find((b) => b.code === code);
+        if (band) {
+          if (vfo === '0') {
+            this.vfoA = band.defaultHz;
+            respond(`FA${padNumber(this.vfoA, this.freqWidth())};`);
+          } else {
+            this.vfoB = band.defaultHz;
+            respond(`FB${padNumber(this.vfoB, this.freqWidth())};`);
           }
         }
         break;
@@ -317,7 +337,10 @@ export class VirtualYaesuRig extends EventEmitter {
       case 'FT':
         if (args === '') respond(`FT${this.txOnSub ? '1' : '0'};`);
         else {
-          this.txOnSub = args === '1';
+          this.txOnSub = args === '1' || args === '3';
+          if (this.profile.model === 'FTDX-3000') {
+            this.split = this.txOnSub;
+          }
           if (this.aiEnabled) respond(`FT${this.txOnSub ? '1' : '0'};`);
         }
         break;
@@ -377,6 +400,18 @@ export class VirtualYaesuRig extends EventEmitter {
         respond(`RI000${tx}0${tuning}0${sqlOpen};`);
         break;
       }
+      case 'AN': {
+        if (args === '0' || args === '') {
+          respond(`AN0${this.antennaPort};`);
+        } else if (args.length >= 2 && args[0] === '0') {
+          const p = parseInt(args[1], 10);
+          if (p === 1 || p === 2 || p === 3) {
+            this.antennaPort = p;
+            if (this.aiEnabled) respond(`AN0${this.antennaPort};`);
+          }
+        }
+        break;
+      }
       case 'EX': {
         if (args === '030704') {
           respond(`EX030704${this.antennaPort === 2 ? '1' : '0'};`);
@@ -386,6 +421,18 @@ export class VirtualYaesuRig extends EventEmitter {
             this.antennaPort = val === '1' ? 2 : 1;
             if (this.aiEnabled) {
               respond(`EX030704${val};`);
+            }
+          }
+        } else if (args.startsWith('085') || args.startsWith('086')) {
+          const code = args.slice(0, 3);
+          const band = code === '085' ? '10m' : '6m';
+          if (args.length === 3) {
+            respond(`EX${code}${padNumber(this.repeaterOffsetsKHz[band], 4)};`);
+          } else if (args.length >= 7) {
+            const raw = parseInt(args.slice(3, 7), 10);
+            if (!Number.isNaN(raw)) {
+              this.repeaterOffsetsKHz[band] = raw;
+              if (this.aiEnabled) respond(`EX${code}${padNumber(raw, 4)};`);
             }
           }
         } else if (args.length >= 6) {
@@ -599,12 +646,14 @@ export class VirtualYaesuRig extends EventEmitter {
       case 'MW': {
         const isFtx1 = this.profile.model === 'FTX-1';
         const chLen = isFtx1 && args.length >= 27 ? 5 : 3;
-        if (args.length >= chLen + 22) {
+        const fLen = this.profile.model === 'FTDX-3000' || args.length === 24 ? 8 : 9;
+        if (args.length >= chLen + fLen + 13) {
           const ch = parseInt(args.slice(0, chLen), 10);
-          const freqHz = parseInt(args.slice(chLen, chLen + 9), 10);
-          const modeChar = args[chLen + 16]?.toUpperCase() as RadioModeCode;
-          const toneChar = args[chLen + 18];
-          const shiftChar = args[chLen + 21];
+          const freqHz = parseInt(args.slice(chLen, chLen + fLen), 10);
+          const tail = chLen + fLen;
+          const modeChar = args[tail + 7]?.toUpperCase() as RadioModeCode;
+          const toneChar = args[tail + 9];
+          const shiftChar = args[tail + 12];
           if (!Number.isNaN(ch) && ch >= 1 && ch <= 99 && !Number.isNaN(freqHz) && freqHz > 0) {
             const existing = this.memories.get(ch);
             const toneMode: ToneMode =
@@ -623,14 +672,19 @@ export class VirtualYaesuRig extends EventEmitter {
         }
         break;
       }
-      case 'SH':
+      case 'SH': {
+        const is3000 = this.profile.model === 'FTDX-3000';
         if (args.length === 1) {
-          respond(`SH${args}0${padNumber(this.filterCode, 2)};`);
-        } else if (args.length >= 4) {
-          this.filterCode = parseInt(args.slice(2, 4), 10) || 13;
-          if (this.aiEnabled) respond(`SH00${padNumber(this.filterCode, 2)};`);
+          respond(is3000 ? `SH${args}${padNumber(this.filterCode, 2)};` : `SH${args}0${padNumber(this.filterCode, 2)};`);
+        } else if (args.length >= 3) {
+          const codeStr = args.length >= 4 ? args.slice(2, 4) : args.slice(1, 3);
+          this.filterCode = parseInt(codeStr, 10) || 13;
+          if (this.aiEnabled) {
+            respond(is3000 ? `SH0${padNumber(this.filterCode, 2)};` : `SH00${padNumber(this.filterCode, 2)};`);
+          }
         }
         break;
+      }
       case 'NA':
         if (args.length === 1) respond(`NA0${this.narrow ? '1' : '0'};`);
         else if (args.length >= 2) {
@@ -638,19 +692,30 @@ export class VirtualYaesuRig extends EventEmitter {
           if (this.aiEnabled) respond(`NA0${this.narrow ? '1' : '0'};`);
         }
         break;
-      case 'IS':
+      case 'IS': {
+        const is3000 = this.profile.model === 'FTDX-3000';
         if (args.length === 1) {
           const sign = this.ifShift < 0 ? '-' : '+';
-          respond(`IS00${sign}${padNumber(Math.abs(this.ifShift), 4)};`);
-        } else if (args.length >= 7) {
-          const sign = args[2] === '-' ? -1 : 1;
-          this.ifShift = sign * (parseInt(args.slice(3, 7), 10) || 0);
+          respond(
+            is3000
+              ? `IS0${sign}${padNumber(Math.abs(this.ifShift), 4)};`
+              : `IS00${sign}${padNumber(Math.abs(this.ifShift), 4)};`
+          );
+        } else if (args.length >= 6) {
+          const signIdx = args.length >= 7 ? 2 : 1;
+          const sign = args[signIdx] === '-' ? -1 : 1;
+          this.ifShift = sign * (parseInt(args.slice(signIdx + 1, signIdx + 5), 10) || 0);
           if (this.aiEnabled) {
             const s = this.ifShift < 0 ? '-' : '+';
-            respond(`IS00${s}${padNumber(Math.abs(this.ifShift), 4)};`);
+            respond(
+              is3000
+                ? `IS0${s}${padNumber(Math.abs(this.ifShift), 4)};`
+                : `IS00${s}${padNumber(Math.abs(this.ifShift), 4)};`
+            );
           }
         }
         break;
+      }
       case 'BC':
         if (args.length === 1) respond(`BC0${this.autoNotch ? '1' : '0'};`);
         else if (args.length >= 2) {

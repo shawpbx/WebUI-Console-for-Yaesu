@@ -5,6 +5,7 @@ import {
   buildReadMemoryChannel,
   buildReadMemoryTag,
   buildReadRepeaterOffset,
+  buildSelectBand,
   buildSelectMemoryChannel,
   buildSetAntenna,
   buildSetAtu,
@@ -20,6 +21,7 @@ import {
   buildSetPowerSwitch,
   buildSetRepeaterOffset,
   buildSetRepeaterShift,
+  buildSetSplit,
   buildSetSquelch,
   buildSetToneMode,
   buildSetVfoMemoryMode,
@@ -128,20 +130,20 @@ export class RadioManager extends EventEmitter {
       transport: profile.transport,
       connected: false,
       powerOn: true,
-      radioId: isFtx1 ? '0840' : '0800',
-      firmwareVersion: isFtx1 ? '01.12' : '01.09',
+      radioId: isFtx1 ? '0840' : profile.model === 'FTDX-3000' ? '0462' : '0800',
+      firmwareVersion: isFtx1 ? '01.12' : profile.model === 'FTDX-3000' ? '01.25' : '01.09',
       aiEnabled: profile.autoInformation,
-      vfoAHz: isFtx1 ? 14_250_000 : 7_074_000,
-      vfoBHz: isFtx1 ? 144_200_000 : 7_185_000,
-      modeA: isFtx1 ? '2' : 'C',
-      modeB: isFtx1 ? 'H' : '1',
+      vfoAHz: isFtx1 ? 14_250_000 : profile.model === 'FTDX-3000' ? 14_250_000 : 7_074_000,
+      vfoBHz: isFtx1 ? 144_200_000 : profile.model === 'FTDX-3000' ? 14_255_000 : 7_185_000,
+      modeA: isFtx1 || profile.model === 'FTDX-3000' ? '2' : 'C',
+      modeB: isFtx1 ? 'H' : profile.model === 'FTDX-3000' ? '2' : '1',
       split: false,
       txOnSub: false,
-      rfPowerWatts: isFtx1 && profile.ftx1HeadType === 'field' ? 10 : 50,
+      rfPowerWatts: isFtx1 && profile.ftx1HeadType === 'field' ? 10 : profile.model === 'FTDX-3000' ? 100 : 50,
       maxPowerWatts: maxW,
       minPowerWatts: 5,
       filterWidthCode: 13,
-      filterWidthLabel: getFilterWidthLabel(isFtx1 ? '2' : 'C', 13),
+      filterWidthLabel: getFilterWidthLabel(isFtx1 || profile.model === 'FTDX-3000' ? '2' : 'C', 13),
       narrow: false,
       ifShiftHz: 0,
       autoNotch: false,
@@ -569,6 +571,7 @@ export class RadioManager extends EventEmitter {
       'AC;',
       ...(profile.model === 'FTX-1' ? ['RI0;'] : []),
       ...(profile.model === 'FTX-1' && profile.ftx1HeadType === 'optima' ? ['EX030704;'] : []),
+      ...(profile.model === 'FTDX-3000' ? ['AN0;'] : []),
       'OS0;',
       'CT0;',
       'CN00;',
@@ -638,12 +641,14 @@ export class RadioManager extends EventEmitter {
         }
       }
 
-      // Refresh VDD voltage, ATU state, and Optima HF antenna selection every ~4s
+      // Refresh VDD voltage, ATU state, and antenna selection every ~4s
       if (this.pollTick % 24 === 0) {
         this.enqueueCommand('RM8;', true);
         this.enqueueCommand('AC;', true);
         if (this.state.model === 'FTX-1' && this.state.ftx1HeadType === 'optima') {
           this.enqueueCommand('EX030704;', true);
+        } else if (this.state.model === 'FTDX-3000') {
+          this.enqueueCommand('AN0;', true);
         }
       }
     }, 150);
@@ -1198,7 +1203,7 @@ export class RadioManager extends EventEmitter {
       case 'setFilterWidth': {
         const code = Number(payload.code);
         if (Number.isFinite(code)) {
-          this.enqueueCommand(buildSetFilterWidth(code, 0));
+          this.enqueueCommand(buildSetFilterWidth(code, 0, profile.model));
           if (!this.state.aiEnabled) this.enqueueCommand('SH0;');
         }
         break;
@@ -1212,7 +1217,7 @@ export class RadioManager extends EventEmitter {
       case 'setIfShift': {
         const hz = Number(payload.hz);
         if (Number.isFinite(hz)) {
-          this.enqueueCommand(buildSetIfShift(hz, 0));
+          this.enqueueCommand(buildSetIfShift(hz, 0, profile.model));
           if (!this.state.aiEnabled) this.enqueueCommand('IS0;');
         }
         break;
@@ -1292,9 +1297,11 @@ export class RadioManager extends EventEmitter {
         const altPrefix = `${primaryPrefix[0] === '0' ? '1' : '0'}${primaryPrefix[1]}`;
 
         if (effectiveMode === 'tune') {
-          const tunePrimary = buildSetAtu('tune', profile.model, primaryPrefix, '3');
+          const primaryTuneCode: '2' | '3' = profile.model === 'FTDX-3000' ? '2' : '3';
+          const fallbackTuneCode: '2' | '3' = primaryTuneCode === '2' ? '3' : '2';
+          const tunePrimary = buildSetAtu('tune', profile.model, primaryPrefix, primaryTuneCode);
           this.pendingAtuFallbacks = [
-            buildSetAtu('tune', profile.model, primaryPrefix, '2'),
+            buildSetAtu('tune', profile.model, primaryPrefix, fallbackTuneCode),
             ...(profile.model === 'FTX-1'
               ? [
                   buildSetAtu('tune', profile.model, altPrefix, '3'),
@@ -1331,11 +1338,19 @@ export class RadioManager extends EventEmitter {
         break;
       }
       case 'setAntenna': {
+        if (profile.model === 'FTDX-3000') {
+          const rawPort = Number(payload.port);
+          const port: 1 | 2 | 3 = rawPort === 3 ? 3 : rawPort === 2 ? 2 : 1;
+          this.enqueueCommand(buildSetAntenna(port, 'FTDX-3000'));
+          this.enqueueCommand('AN0;');
+          this.scheduleAtuReadback(200);
+          break;
+        }
         if (profile.model !== 'FTX-1' || this.state.ftx1HeadType !== 'optima') {
           break;
         }
         const port = Number(payload.port) === 2 ? 2 : 1;
-        this.enqueueCommand(buildSetAntenna(port));
+        this.enqueueCommand(buildSetAntenna(port, 'FTX-1'));
         // Confirm active antenna and refresh per-antenna ATU state after relay settles
         this.enqueueCommand('EX030704;');
         this.scheduleAtuReadback(200);
@@ -1523,8 +1538,9 @@ export class RadioManager extends EventEmitter {
       }
       case 'setSplit': {
         const enabled = Boolean(payload.enabled);
-        this.enqueueCommand(`ST${enabled ? '1' : '0'};`);
-        this.enqueueCommand(`FT${enabled ? '1' : '0'};`);
+        for (const cmd of buildSetSplit(enabled, profile.model)) {
+          this.enqueueCommand(cmd);
+        }
         break;
       }
       case 'quickSplit': {
@@ -1532,8 +1548,9 @@ export class RadioManager extends EventEmitter {
         const targetB = this.state.vfoAHz + offsetHz;
         this.enqueueCommand(buildSetFreqB(targetB, profile.model));
         this.enqueueCommand(buildSetMode(1, this.state.modeA));
-        this.enqueueCommand('ST1;');
-        this.enqueueCommand('FT1;');
+        for (const cmd of buildSetSplit(true, profile.model)) {
+          this.enqueueCommand(cmd);
+        }
         break;
       }
       case 'copyAToB': {
@@ -1547,7 +1564,7 @@ export class RadioManager extends EventEmitter {
       case 'selectBand': {
         const code = String(payload.code || '');
         if (/^\d{2}$/.test(code)) {
-          this.enqueueCommand(`BS0${code};`);
+          this.enqueueCommand(buildSelectBand(code, profile.model));
           if (!this.state.aiEnabled) this.enqueueCommand('FA;');
         }
         break;
