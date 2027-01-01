@@ -725,8 +725,9 @@ export const HardwareSetupModal: React.FC<HardwareSetupModalProps> = ({
                 <div className="flex items-center gap-2 text-xs text-slate-300">
                   <TerminalSquare className="w-4 h-4 text-sky-400" />
                   <span>
-                    Single-command Raspberry Pi 4 (Debian 64-bit) installer: Node.js, ALSA/Opus,{' '}
-                    <code>dialout</code>/<code>audio</code> groups, CP210x udev rules, and systemd service.
+                    Single-command Raspberry Pi (3/4/5 · Debian 64-bit) installer: Node.js, ALSA/Opus,{' '}
+                    <code>dialout</code>/<code>audio</code> groups, FTX-1 / FT-710 / FTDX-3000 udev rules,
+                    systemd service, Caddy HTTPS (port 443), and optional <code>--kiosk</code> Maestro 7&quot; autostart.
                   </span>
                 </div>
                 <div className="flex items-center gap-2">
